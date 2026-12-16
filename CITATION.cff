@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use this software or cite the accompanying paper, please cite it as below."
+title: "QUIC-Retry-Amplification-Shield: RFC 9000/9001 Address Validation, AEAD Retry Integrity, 0-RTT Strike-Register Anti-Replay & Connection-Migration Defense"
+authors:
+  - family-names: Tondro
+    given-names: Raman
+    alias: RMNO21
+    email: tondroraman83@gmail.com
+version: 0.1.0
+date-released: 2026-12-17
+license: Apache-2.0
+repository-code: "https://github.com/RMNO21/quic-retry-amplification-shield"
+url: "https://github.com/RMNO21/quic-retry-amplification-shield"
+keywords:
+  - QUIC security
+  - RFC 9000
+  - RFC 9001
+  - Retry Integrity Tag
+  - amplification attack
+  - 0-RTT replay defense
+  - connection migration
