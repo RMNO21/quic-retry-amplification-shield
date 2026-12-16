@@ -1,0 +1,89 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{url}
+
+\begin{document}
+
+\title{Stateless Address Validation, 0-RTT Strike-Register Anti-Replay, and Path-Challenge Migration Defense for QUIC}
+
+\author{\IEEEauthorblockN{Raman Tondro}
+\IEEEauthorblockA{\textit{Transport \& Network Security} \\
+tondroraman83@gmail.com}
+}
+
+\maketitle
+
+\begin{abstract}
+By decoupling connection establishment from TCP's three-way handshake, QUIC (RFC~9000) exposes servers to asymmetric UDP reflection amplification on unvalidated \texttt{Initial} packets, replay of TLS~1.3 \texttt{0-RTT} payloads, and off-path \texttt{1-RTT} connection migration spoofing. Although RFC~9000 Section~8.1 caps unvalidated outbound traffic at three times the inbound byte count, padding \texttt{Initial} datagrams to the mandatory 1,200-byte floor still permits a full 3.00x reflection factor whenever servers answer directly with TLS certificate flights. We present \textbf{QUIC-Retry-Amplification-Shield}, a Red/Blue protocol defense engine pairing a zero-dependency RFC~9000 wire codec with RFC~9001 \texttt{AES-128-GCM} Retry Integrity Tags, \texttt{AES-256-GCM} and \texttt{ChaCha20-Poly1305} stateless Retry tokens with dual-secret epoch rotation, a \texttt{3x} anti-amplification byte ledger, a bounded \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE}/\texttt{PATH\_RESPONSE} migration authentication. Evaluated on Linux \texttt{7.0.0-44-generic} (Python~3.14.4, OpenSSL~C) across synthetic floods and isolated \texttt{127.0.0.1}/\texttt{127.0.0.2} loopback UDP sockets, RFC~9001 Retry tag verification executes in 1.41~$\mu$s (640,195.0~ops/s) and \texttt{0-RTT} strike-register checks average 1.41~$\mu$s (646,967.6~ops/s). Under a 400-packet spoofed \texttt{Initial} flood, stateless AEAD Retry cuts outbound reflection from 1,440,000~B (5.760x total, 72.00x undersized) and 720,000~B (2.880x for \texttt{3x}-only) down to 22,755~B (0.091x total, 98.42\% reduction) while completing 40/40 legitimate handshakes, blocking 500/500 \texttt{0-RTT} replays, and defeating 100/100 off-path migration hijacks.
+\end{abstract}
+
+\begin{IEEEkeywords}
+QUIC Security, RFC 9000, RFC 9001, Retry Integrity Tag, Amplification Defense, 0-RTT Anti-Replay, Connection Migration.
+\end{IEEEkeywords}
+
+\section{Introduction \& Threat Model}
+QUIC~\cite{iyengar2021quic} integrates TLS~1.3~\cite{rescorla2018tls13,thomson2021quictls} over UDP to eliminate TCP handshake latency and enable Connection-ID (CID) mobility across NAT rebindings. Without prior source-address validation, however, servers answering spoofed \texttt{Initial} datagrams with multi-kilobyte certificate flights act as reflection amplifiers~\cite{ghedini2020quicamp}. In addition, stateless \texttt{0-RTT} resumption remains exposed to replay storms, and unauthenticated source-address transitions risk off-path \texttt{1-RTT} session hijacking.
+
+We consider an off-path adversary $\mathcal{A}$ capable of: (1) transmitting spoofed-IP \texttt{Initial} floods using undersized (50~B) or padded (1,200~B) datagrams; (2) replaying captured \texttt{0-RTT} early-data packets across spoofed peers; and (3) forging \texttt{Retry} tags, replaying stolen Retry tokens across IPs, or spoofing \texttt{1-RTT} source addresses with guessed \texttt{PATH\_RESPONSE} frames.
+
+\section{Protocol \& Defense Architecture}
+\texttt{QuicWireCodec} provides RFC~9000 Section~16 variable-length integers (\texttt{1/2/4/8}~B), Long Header (\texttt{Initial}, \texttt{0-RTT}, \texttt{Handshake}, \texttt{Retry}) and Short Header (\texttt{1-RTT}) framing, \texttt{PATH\_CHALLENGE} (\texttt{0x1A}) / \texttt{PATH\_RESPONSE} (\texttt{0x1B}) frames, RFC~9001 Section~5.2 \texttt{HKDF-Expand-Label} Initial key derivation (verified against Appendix~A.1), and RFC~9001 Section~5.8 \texttt{AES-128-GCM} Retry Integrity Tags over the Retry Pseudo-Packet.
+
+\texttt{QuicDefenseEndpoint} enforces five ordered controls under \texttt{RLock} synchronization: (1) RFC~9000 Section~14.1 1,200-byte minimum \texttt{Initial} enforcement; (2) \texttt{AntiAmplificationLedger} capping unvalidated outbound responses at $3 \times \text{inbound\_bytes}$; (3) \texttt{StatelessRetryTokenEngine} minting IP-, ODCID-, and RSCID-bound \texttt{AES-256-GCM} or \texttt{ChaCha20-Poly1305} Retry tokens with dual-secret epoch rotation; (4) \texttt{ZeroRttStrikeRegister} recording 16-byte \texttt{BLAKE2b} ticket digests in a bounded, epoch-pruned \texttt{OrderedDict} that fails closed when saturated; and (5) \texttt{ConnectionMigrationGuard} issuing 64-bit CSPRNG \texttt{PATH\_CHALLENGE} probes before migrating any \texttt{DCID} path.
+
+\section{Empirical Evaluation}
+Benchmarks executed on Linux \texttt{7.0.0-44-generic} (Python~3.14.4, OpenSSL~C). Live socket tests bound strictly to \texttt{127.0.0.1} and \texttt{127.0.0.2} via \texttt{assert\_isolated\_loopback}, leaving \texttt{wlo1} and \texttt{/etc/resolv.conf} untouched.
+
+\begin{table}[htbp]
+\caption{RFC 9000/9001 Wire \& Crypto Microbenchmarks (5,000 Iterations)}
+\begin{center}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccc}
+\toprule
+\textbf{Operation} & \textbf{Mean / P99 ($\mu$s)} & \textbf{P50 ($\mu$s)} & \textbf{Throughput (ops/s)} \\
+\midrule
+\texttt{encode\_initial} (1,200 B) & 2.69 / 5.26 & 2.65 & 350,053.6 \\
+\texttt{decode} (1,200 B \texttt{Initial}) & 4.08 / 5.14 & 3.80 & 235,828.2 \\
+\texttt{Retry} Tag Sign (\texttt{AES-128-GCM}) & 1.98 / 2.38 & 1.95 & 468,179.8 \\
+\texttt{Retry} Tag Verify (\texttt{AES-128-GCM}) & 1.41 / 1.61 & 1.39 & 640,195.0 \\
+Token Issue / Verify (\texttt{AES-256-GCM}) & 4.49 / 4.82 & 4.42 / 4.65 & 214,989.9 / 202,029.3 \\
+Token Issue / Verify (\texttt{ChaCha20-Poly1305}) & 3.61 / 4.66 & 3.54 / 4.61 & 268,022.6 / 208,602.4 \\
+\texttt{ZeroRttStrikeRegister} Check & 1.41 / 3.36 & 1.27 & 646,967.6 \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:micro}
+\end{center}
+\end{table}
+
+\begin{table}[htbp]
+\caption{Spoofed Initial Flood (200x50B + 200x1200B + 40 Legit)}
+\begin{center}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Defense Profile} & \textbf{Out (B)} & \textbf{Total / Under / Pad Amp.} & \textbf{Legit} & \textbf{Mean / P99 ($\mu$s)} \\
+\midrule
+\texttt{unprotected\_open} & 1,440,000 & 5.760x / 72.00x / 3.000x & 40/40 & 8.68 / 15.24 \\
+\texttt{amp\_limit\_3x\_only} & 720,000 & 2.880x / 0.00x / 3.000x & 40/40 & 6.68 / 15.12 \\
+\texttt{full\_retry\_0rtt\_shield} & 22,755 & 0.091x / 0.00x / 0.095x & 40/40 & 8.07 / 18.87 \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:amp}
+\end{center}
+\end{table}
+
+As shown in Tables~\ref{tab:micro} and~\ref{tab:amp}, OpenSSL \texttt{AES-128-GCM} Retry tag verification runs at 640,195.0~ops/s (1.41~$\mu$s) and \texttt{0-RTT} strike-register checks sustain 646,967.6~ops/s (1.41~$\mu$s). While \texttt{amp\_limit\_3x\_only} stops undersized 72.00x reflection, it still transmits 720,000~B (3.000x) on 1,200~B padded floods; \texttt{full\_retry\_0rtt\_shield} compresses outbound reflection to 22,755~B (0.091x total, 0.095x padded) while completing 40/40 legitimate handshakes at 8.07~$\mu$s mean latency. Additionally, \texttt{ZeroRttStrikeRegister} accepted 100/100 fresh tickets and blocked 500/500 replays (5.27~$\mu$s mean), \texttt{ConnectionMigrationGuard} blocked 100/100 off-path hijacks while completing 50/50 authenticated migrations, and live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP socket tests confirmed 0.0925x flood amplification (11,100/120,000~B in 29.8~ms), 25/25 Retry handshakes, and 50/50 live \texttt{0-RTT} replay rejections.
+
+\section{Conclusion}
+Combining RFC~9000 1,200-byte \texttt{Initial} enforcement, \texttt{3x} anti-amplification accounting, stateless AEAD Retry tokens with RFC~9001 Integrity Tags, a fail-closed \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE} migration authentication reduces reflection amplification to 0.091x and eliminates \texttt{0-RTT} replay and off-path migration hijacking at sub-9~$\mu$s mean overhead.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}
