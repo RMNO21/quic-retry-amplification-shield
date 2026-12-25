@@ -21,6 +21,12 @@ from ..models import (
     QuicDefenseConfig,
     RetryTokenMetadata,
 )
+from .packet_protection import (
+    InvalidTag,
+    QuicPacketProtection,
+    derive_initial_keys_v1,
+    parse_initial_header_bounds,
+)
 from .quic_codec import (
     PATH_CHALLENGE_FRAME_TYPE,
     PATH_RESPONSE_FRAME_TYPE,
@@ -362,6 +368,9 @@ class QuicDefenseEndpoint:
             "path_challenges_issued": 0,
             "migrations_accepted": 0,
             "migration_hijacks_blocked": 0,
+            "initial_aead_verified": 0,
+            "initial_aead_failed": 0,
+            "initial_hp_short_dropped": 0,
         }
 
     def _finish(
@@ -419,6 +428,78 @@ class QuicDefenseEndpoint:
             )
         return pkt
 
+    def _build_protected_initial_flight(
+        self,
+        client_dcid_used: bytes,
+        client_scid: bytes,
+        server_scid: bytes,
+        target_len: int,
+    ) -> bytes:
+        """Build an RFC 9001 AEAD + Header-Protected Server Initial ACK+CRYPTO flight."""
+        suite = self.config.initial_cipher_suite
+        # RFC 9001 Sec. 5.2: Server Initial keys derive from the client's current Initial DCID
+        srv_keys = derive_initial_keys_v1(client_dcid_used, suite=suite)["server"]
+        base_payload = b"\x02\x00\x00\x00\x00\x06\x00\x0eSH_CERT_EE_FIN"
+        return QuicPacketProtection.protect_initial(
+            dcid=client_scid,
+            scid=server_scid,
+            payload_plaintext=base_payload,
+            token=b"",
+            packet_number=1,
+            pn_len=2,
+            pad_to_min_len=target_len,
+            keys=srv_keys,
+            suite=suite,
+            direction="server",
+        )
+
+    def _issue_retry_response(
+        self,
+        t0_ns: int,
+        in_len: int,
+        peer_addr: Tuple[str, int],
+        client_dcid: bytes,
+        client_scid: bytes,
+        ts_us: int,
+    ) -> DefenseVerdict:
+        retry_scid = os.urandom(self.config.retry_scid_len)
+        tok = self.token_engine.issue_token(
+            client_ip=peer_addr[0],
+            original_dcid=client_dcid,
+            retry_scid=retry_scid,
+            now_us=ts_us,
+        )
+        retry_wire = QuicWireCodec.encode_retry(
+            dcid=client_scid,
+            scid=retry_scid,
+            retry_token=tok,
+            original_dcid=client_dcid,
+        )
+        if self.config.enforce_3x_anti_amplification:
+            if not self.amp_ledger.try_consume_outbound(peer_addr, len(retry_wire)):
+                with self._lock:
+                    self.stats["amp_budget_drops"] += 1
+                return self._finish(
+                    t0_ns,
+                    False,
+                    DefenseAction.DROP_AMP_BUDGET,
+                    "AMP_3X_BUDGET_EXCEEDED",
+                    in_len,
+                    b"",
+                    False,
+                )
+        with self._lock:
+            self.stats["retries_issued"] += 1
+        return self._finish(
+            t0_ns,
+            False,
+            DefenseAction.ISSUE_RETRY,
+            "RETRY_CHALLENGE_ISSUED",
+            in_len,
+            retry_wire,
+            False,
+        )
+
     def process_datagram(
         self,
         raw_bytes: bytes,
@@ -433,6 +514,169 @@ class QuicDefenseEndpoint:
         with self._lock:
             self.stats["total_inbound_packets"] += 1
             self.stats["total_inbound_bytes"] += in_len
+
+        # Fast-path for RFC 9001 protected Initial packets (HP masks low 4 bits of first byte)
+        is_long_initial = (
+            in_len >= 1
+            and (raw_bytes[0] & 0xC0) == 0xC0
+            and ((raw_bytes[0] >> 4) & 0x03) == 0
+        )
+        if self.config.enforce_initial_aead_protection and is_long_initial:
+            if self.config.enforce_initial_min_1200b and in_len < 1200:
+                self.amp_ledger.record_inbound(peer_addr, in_len)
+                with self._lock:
+                    self.stats["undersized_initials_dropped"] += 1
+                return self._finish(
+                    t0_ns,
+                    False,
+                    DefenseAction.DROP_SILENT,
+                    "INITIAL_UNDERSIZED_DROP",
+                    in_len,
+                    b"",
+                    False,
+                )
+            try:
+                dcid, scid, token, pn_offset, pkt_end, _, _ = parse_initial_header_bounds(raw_bytes)
+            except ValueError as exc:
+                self.amp_ledger.record_inbound(peer_addr, in_len)
+                with self._lock:
+                    self.stats["initial_hp_short_dropped"] += 1
+                return self._finish(
+                    t0_ns,
+                    False,
+                    DefenseAction.DROP_SILENT,
+                    f"MALFORMED_INITIAL_WIRE:{exc}",
+                    in_len,
+                    b"",
+                    False,
+                )
+            if pkt_end - pn_offset < 20:
+                self.amp_ledger.record_inbound(peer_addr, in_len)
+                with self._lock:
+                    self.stats["initial_hp_short_dropped"] += 1
+                return self._finish(
+                    t0_ns,
+                    False,
+                    DefenseAction.DROP_SILENT,
+                    "INITIAL_HP_SAMPLE_SHORT",
+                    in_len,
+                    b"",
+                    False,
+                )
+
+            self.amp_ledger.record_inbound(peer_addr, in_len)
+            suite = self.config.initial_cipher_suite
+
+            # Optional fast-path: emit stateless Retry before HKDF + HP + AEAD-open
+            if self.config.require_retry_token and not token and not self.config.verify_initial_aead_before_retry:
+                return self._issue_retry_response(t0_ns, in_len, peer_addr, dcid, scid, ts_us)
+
+            # Token check prior to AEAD decryption if token is present (avoids wasting AEAD on forged tokens)
+            if self.config.require_retry_token and token:
+                ok, reason, _meta = self.token_engine.verify_token(
+                    token=token,
+                    client_ip=peer_addr[0],
+                    expected_retry_scid=dcid,
+                    now_us=ts_us,
+                )
+                if not ok:
+                    with self._lock:
+                        self.stats["invalid_tokens_dropped"] += 1
+                    return self._finish(
+                        t0_ns,
+                        False,
+                        DefenseAction.DROP_SILENT,
+                        reason,
+                        in_len,
+                        b"",
+                        False,
+                    )
+
+            # Remove RFC 9001 Header Protection and verify AEAD tag on client Initial
+            try:
+                cli_keys = derive_initial_keys_v1(dcid, suite=suite)["client"]
+                unprot = QuicPacketProtection.unprotect_initial(
+                    raw_bytes,
+                    keys=cli_keys,
+                    suite=suite,
+                    direction="client",
+                    check_reserved_bits=True,
+                )
+            except (InvalidTag, ValueError):
+                with self._lock:
+                    self.stats["initial_aead_failed"] += 1
+                return self._finish(
+                    t0_ns,
+                    False,
+                    DefenseAction.DROP_SILENT,
+                    "INITIAL_AEAD_AUTH_FAILED",
+                    in_len,
+                    b"",
+                    False,
+                )
+
+            with self._lock:
+                self.stats["initial_aead_verified"] += 1
+
+            if self.config.require_retry_token and not unprot.token:
+                return self._issue_retry_response(t0_ns, in_len, peer_addr, unprot.dcid, unprot.scid, ts_us)
+
+            if self.config.require_retry_token:
+                self.amp_ledger.mark_validated(peer_addr)
+                server_scid = unprot.dcid
+                self.migration_guard.register_session(server_scid, peer_addr)
+                flight = self._build_protected_initial_flight(
+                    unprot.dcid,
+                    unprot.scid,
+                    server_scid,
+                    self.config.validated_server_response_bytes,
+                )
+                self.amp_ledger.try_consume_outbound(peer_addr, len(flight))
+                with self._lock:
+                    self.stats["handshakes_accepted"] += 1
+                return self._finish(
+                    t0_ns,
+                    True,
+                    DefenseAction.ACCEPT_HANDSHAKE,
+                    "INITIAL_AEAD_TOKEN_VALIDATED",
+                    in_len,
+                    flight,
+                    True,
+                )
+
+            # Unprotected/3x-only baseline with full RFC 9001 Initial AEAD/HP
+            server_scid = os.urandom(self.config.short_dcid_len)
+            flight = self._build_protected_initial_flight(
+                unprot.dcid,
+                unprot.scid,
+                server_scid,
+                self.config.unvalidated_server_response_bytes,
+            )
+            if self.config.enforce_3x_anti_amplification:
+                if not self.amp_ledger.try_consume_outbound(peer_addr, len(flight)):
+                    with self._lock:
+                        self.stats["amp_budget_drops"] += 1
+                    return self._finish(
+                        t0_ns,
+                        False,
+                        DefenseAction.DROP_AMP_BUDGET,
+                        "AMP_3X_BUDGET_EXCEEDED",
+                        in_len,
+                        b"",
+                        False,
+                    )
+            self.migration_guard.register_session(server_scid, peer_addr)
+            with self._lock:
+                self.stats["handshakes_accepted"] += 1
+            return self._finish(
+                t0_ns,
+                True,
+                DefenseAction.ACCEPT_HANDSHAKE,
+                "INITIAL_AEAD_ACCEPTED_UNVALIDATED",
+                in_len,
+                flight,
+                False,
+            )
 
         try:
             pkt = QuicWireCodec.decode(raw_bytes, short_dcid_len=self.config.short_dcid_len)
@@ -465,43 +709,7 @@ class QuicDefenseEndpoint:
 
             if self.config.require_retry_token:
                 if not pkt.token:
-                    retry_scid = os.urandom(self.config.retry_scid_len)
-                    tok = self.token_engine.issue_token(
-                        client_ip=peer_addr[0],
-                        original_dcid=pkt.dcid,
-                        retry_scid=retry_scid,
-                        now_us=ts_us,
-                    )
-                    retry_wire = QuicWireCodec.encode_retry(
-                        dcid=pkt.scid,
-                        scid=retry_scid,
-                        retry_token=tok,
-                        original_dcid=pkt.dcid,
-                    )
-                    if self.config.enforce_3x_anti_amplification:
-                        if not self.amp_ledger.try_consume_outbound(peer_addr, len(retry_wire)):
-                            with self._lock:
-                                self.stats["amp_budget_drops"] += 1
-                            return self._finish(
-                                t0_ns,
-                                False,
-                                DefenseAction.DROP_AMP_BUDGET,
-                                "AMP_3X_BUDGET_EXCEEDED",
-                                in_len,
-                                b"",
-                                False,
-                            )
-                    with self._lock:
-                        self.stats["retries_issued"] += 1
-                    return self._finish(
-                        t0_ns,
-                        False,
-                        DefenseAction.ISSUE_RETRY,
-                        "RETRY_CHALLENGE_ISSUED",
-                        in_len,
-                        retry_wire,
-                        False,
-                    )
+                    return self._issue_retry_response(t0_ns, in_len, peer_addr, pkt.dcid, pkt.scid, ts_us)
 
                 # Token present: verify IP, RSCID == pkt.dcid, and TTL
                 ok, reason, _meta = self.token_engine.verify_token(

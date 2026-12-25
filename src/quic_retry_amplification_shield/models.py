@@ -84,6 +84,26 @@ class DefenseVerdict:
     validated_addr: bool = False
 
 
+class TransportMode(str, Enum):
+    """Isolated local IPC/loopback transport modes for live socket stress harnesses."""
+
+    LOOPBACK_UDP = "loopback_udp"
+    AF_UNIX_DGRAM = "af_unix_dgram"
+
+
+@dataclass(frozen=True)
+class JitterProfile:
+    """Stochastic delay, jitter, loss, reordering, and duplication impairment profile."""
+
+    name: str
+    mean_delay_ms: float = 0.0
+    jitter_std_ms: float = 0.0
+    loss_rate: float = 0.0
+    reorder_rate: float = 0.0
+    dup_rate: float = 0.0
+    seed: int = 20261225
+
+
 @dataclass
 class QuicDefenseConfig:
     """Security policy configuration for QUIC address validation and 0-RTT defense."""
@@ -94,6 +114,9 @@ class QuicDefenseConfig:
     enforce_initial_min_1200b: bool = True
     enforce_zero_rtt_strike_register: bool = True
     enforce_path_migration_challenge: bool = True
+    enforce_initial_aead_protection: bool = False
+    verify_initial_aead_before_retry: bool = True
+    initial_cipher_suite: str = "aes128_gcm"
     token_aead_suite: str = "aes256_gcm"
     token_ttl_s: float = 30.0
     zero_rtt_max_entries: int = 65536
