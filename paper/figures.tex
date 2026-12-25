@@ -1,0 +1,109 @@
+% Vector TikZ/PGFPlots figures driven directly by data/stage2_results.json
+
+\begin{figure*}[t]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+    node distance=0.55cm and 0.35cm,
+    box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.05cm, text width=2.75cm, fill=blue!6},
+    gate/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.05cm, text width=2.85cm, fill=green!7},
+    drop/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.58cm, text width=2.55cm, fill=red!8},
+    arr/.style={->, >=stealth, thick}
+]
+\node[box, fill=gray!10] (in) {Incoming Datagram\\\texttt{127.0.0.1} / \texttt{AF\_UNIX}};
+\node[gate, right=of in] (g1) {Gate 1: Floor\\$\ge 1{,}200$\,B \texttt{Initial}\\(RFC~9000 \S14.1)};
+\node[gate, right=of g1] (g2) {Gate 2: HP + AEAD\\Unmask \& Open\\(RFC~9001 \S5.4)};
+\node[gate, right=of g2] (g3) {Gate 3: Retry\\AEAD Token + 3x\\(RFC~9000 \S8.1)};
+\node[gate, right=of g3] (g4) {Gate 4: \texttt{0-RTT}\\Strike Register\\(\texttt{BLAKE2b})};
+\node[gate, right=of g4] (g5) {Gate 5: Path\\\texttt{PATH\_CHALLENGE}\\(RFC~9000 \S8.2)};
+
+\node[drop, below=0.55cm of g1] (d1) {Silent Drop\\(\texttt{0.00x} egress)};
+\node[drop, below=0.55cm of g2] (d2) {Silent Drop\\(\texttt{AEAD\_FAILED})};
+\node[drop, below=0.55cm of g3] (d3) {Compact \texttt{Retry}\\($\approx 111$--$126$\,B)};
+\node[drop, below=0.55cm of g4] (d4) {Fail-Closed Drop\\(Replay / Full)};
+\node[drop, below=0.55cm of g5] (d5) {Hold Old Path\\(No Hijack)};
+
+\draw[arr] (in) -- (g1);
+\draw[arr] (g1) -- (g2);
+\draw[arr] (g2) -- (g3);
+\draw[arr] (g3) -- (g4);
+\draw[arr] (g4) -- (g5);
+
+\draw[arr, red!70!black] (g1) -- (d1);
+\draw[arr, red!70!black] (g2) -- (d2);
+\draw[arr, orange!80!black] (g3) -- (d3);
+\draw[arr, red!70!black] (g4) -- (d4);
+\draw[arr, red!70!black] (g5) -- (d5);
+\end{tikzpicture}%
+}
+\caption{Ordered defense pipeline in \texttt{QuicDefenseEndpoint} when \texttt{verify\_initial\_aead\_before\_retry} is enabled. In the alternative \texttt{retry\_before\_initial\_aead} fast path, empty-token \texttt{Initial} packets bypass Gate~2 prior to emitting a compact \texttt{Retry} packet, trading a $0.0931\times$ forged-flood reflection bound for a $3.03\times$ reduction in per-datagram drop latency.}
+\label{fig:pipeline}
+\end{figure*}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    ybar,
+    bar width=9pt,
+    width=\columnwidth,
+    height=5.2cm,
+    ylabel={Amplification Factor ($\times$)},
+    symbolic x coords={Open, 3x-Only, Retry-First, AEAD-First},
+    xtick=data,
+    xticklabel style={font=\scriptsize},
+    yticklabel style={font=\scriptsize},
+    ylabel style={font=\footnotesize},
+    ymin=0,
+    ymax=3.55,
+    legend style={at={(0.5,1.03)}, anchor=south, legend columns=3, font=\scriptsize},
+    nodes near coords,
+    every node near coord/.append style={font=\tiny, rotate=90, anchor=west},
+    grid=major,
+    grid style={dotted, gray!50}
+]
+\addplot[fill=blue!55] coordinates {(Open,2.22) (3x-Only,1.48) (Retry-First,0.09) (AEAD-First,0.05)};
+\addplot[fill=orange!70] coordinates {(Open,3.00) (3x-Only,3.00) (Retry-First,0.09) (AEAD-First,0.09)};
+\addplot[fill=red!65] coordinates {(Open,0.00) (3x-Only,0.00) (Retry-First,0.09) (AEAD-First,0.00)};
+\legend{Total Flood, Valid-Key 1200B, Forged AEAD 1200B}
+\end{axis}
+\end{tikzpicture}
+\caption{Amplification factor by attack class across four defense orderings (data from \texttt{data/stage2\_results.json}, 100 undersized + 200 valid-key + 200 forged-AEAD probes). Undersized 50\,B probes produced $50.70\times$ on \texttt{Open} (off-scale) and $0.00\times$ on the other three profiles. \texttt{AEAD-First} eliminates the $0.0931\times$ forged-AEAD Retry reflection completely.}
+\label{fig:ablation}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\columnwidth,
+    height=5.0cm,
+    xlabel={Impairment Profile},
+    ylabel={Handshake Latency (ms)},
+    symbolic x coords={clean, mobile\_lte, congested\_wifi, severe\_lossy},
+    xtick=data,
+    xticklabel style={font=\scriptsize},
+    yticklabel style={font=\scriptsize},
+    xlabel style={font=\footnotesize},
+    ylabel style={font=\footnotesize},
+    ymin=0,
+    ymax=145,
+    legend style={at={(0.03,0.97)}, anchor=north west, font=\scriptsize},
+    grid=major,
+    grid style={dotted, gray!50}
+]
+\addplot[thick, mark=square*, blue!75!black] coordinates {
+    (clean,10.06) (mobile\_lte,7.34) (congested\_wifi,11.33) (severe\_lossy,29.21)
+};
+\addplot[thick, mark=triangle*, orange!80!black] coordinates {
+    (clean,12.69) (mobile\_lte,58.93) (congested\_wifi,114.96) (severe\_lossy,119.84)
+};
+\addplot[thick, mark=*, red!75!black] coordinates {
+    (clean,12.73) (mobile\_lte,59.02) (congested\_wifi,119.10) (severe\_lossy,125.67)
+};
+\legend{P50, P95, P99}
+\end{axis}
+\end{tikzpicture}
+\caption{Full RFC~9001 AEAD+HP \texttt{Retry} handshake latency quantiles across live \texttt{127.0.0.1} UDP impairment proxies (8 clients $\times$ 4 handshakes, 100.0\% completion on all four profiles). Mean PTO retries per handshake rose from 0.00 (\texttt{clean}) to 0.625 (\texttt{severe\_lossy}).}
+\label{fig:jitter}
+\end{figure}
