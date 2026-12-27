@@ -32,6 +32,11 @@ from .quic_codec import (
     PATH_RESPONSE_FRAME_TYPE,
     QuicWireCodec,
 )
+from .stage3_controls import (
+    AmplificationAwareRateLimiter,
+    KeyUpdatingRetryTokenEngine,
+    estimate_retry_wire_len,
+)
 
 _TOKEN_AAD_PREFIX = b"QUIC_RETRY_TOKEN_V1"
 
@@ -341,9 +346,28 @@ class QuicDefenseEndpoint:
 
     def __init__(self, config: Optional[QuicDefenseConfig] = None) -> None:
         self.config = config or QuicDefenseConfig()
-        self.token_engine = StatelessRetryTokenEngine(
+        self.token_engine = KeyUpdatingRetryTokenEngine(
             aead_suite=self.config.token_aead_suite,
             token_ttl_s=self.config.token_ttl_s,
+            rotation_interval_s=self.config.token_rotation_interval_s,
+            max_issues_per_epoch=self.config.token_max_issues_per_epoch,
+            grace_epochs=self.config.token_grace_epochs,
+            key_update_mode=self.config.token_key_update_mode,
+            anti_replay_cache_size=self.config.token_anti_replay_cache_size,
+            anti_replay_mode=self.config.token_anti_replay_mode,
+        )
+        self.rate_limiter = AmplificationAwareRateLimiter(
+            prefix_rate_per_sec=self.config.retry_prefix_rate_per_sec,
+            prefix_burst=self.config.retry_prefix_burst,
+            prefix_egress_bps=self.config.retry_prefix_egress_bps,
+            prefix_egress_burst_bytes=self.config.retry_prefix_egress_burst_bytes,
+            global_rate_per_sec=self.config.retry_global_rate_per_sec,
+            global_burst=self.config.retry_global_burst,
+            validated_prefix_rate_multiplier=self.config.validated_prefix_rate_multiplier,
+            ipv4_prefix_len=self.config.rate_limit_ipv4_prefix_len,
+            ipv6_prefix_len=self.config.rate_limit_ipv6_prefix_len,
+            max_tracked_prefixes=self.config.rate_limit_max_prefixes,
+            penalty_cap=self.config.rate_limit_penalty_cap,
         )
         self.amp_ledger = AntiAmplificationLedger()
         self.strike_register = ZeroRttStrikeRegister(
@@ -365,13 +389,31 @@ class QuicDefenseEndpoint:
             "undersized_initials_dropped": 0,
             "invalid_tokens_dropped": 0,
             "amp_budget_drops": 0,
+            "rate_limit_drops": 0,
             "path_challenges_issued": 0,
             "migrations_accepted": 0,
             "migration_hijacks_blocked": 0,
             "initial_aead_verified": 0,
             "initial_aead_failed": 0,
             "initial_hp_short_dropped": 0,
+            "retry_grace_accepts": 0,
+            "retry_evicted_epoch_drops": 0,
+            "retry_future_epoch_drops": 0,
+            "retry_replayed_drops": 0,
+            "retry_expired_drops": 0,
         }
+
+    def _record_token_failure_stat(self, reason: str) -> None:
+        with self._lock:
+            self.stats["invalid_tokens_dropped"] += 1
+            if reason == "RETRY_TOKEN_EVICTED_EPOCH":
+                self.stats["retry_evicted_epoch_drops"] += 1
+            elif reason == "RETRY_TOKEN_FUTURE_EPOCH":
+                self.stats["retry_future_epoch_drops"] += 1
+            elif reason in ("RETRY_TOKEN_REPLAYED", "RETRY_TOKEN_REPLAY_FULL"):
+                self.stats["retry_replayed_drops"] += 1
+            elif reason == "RETRY_TOKEN_EXPIRED":
+                self.stats["retry_expired_drops"] += 1
 
     def _finish(
         self,
@@ -462,6 +504,31 @@ class QuicDefenseEndpoint:
         client_scid: bytes,
         ts_us: int,
     ) -> DefenseVerdict:
+        if self.config.enable_amp_aware_rate_limit:
+            est_len = estimate_retry_wire_len(
+                peer_ip=peer_addr[0],
+                original_dcid_len=len(client_dcid),
+                client_scid_len=len(client_scid),
+                retry_scid_len=self.config.retry_scid_len,
+            )
+            decision = self.rate_limiter.allow_retry(
+                peer_ip=peer_addr[0],
+                planned_bytes=est_len,
+                inbound_bytes=in_len,
+                now_us=ts_us,
+            )
+            if not decision.allowed:
+                with self._lock:
+                    self.stats["rate_limit_drops"] += 1
+                return self._finish(
+                    t0_ns,
+                    False,
+                    DefenseAction.DROP_RATE_LIMIT,
+                    decision.reason,
+                    in_len,
+                    b"",
+                    False,
+                )
         retry_scid = os.urandom(self.config.retry_scid_len)
         tok = self.token_engine.issue_token(
             client_ip=peer_addr[0],
@@ -571,22 +638,25 @@ class QuicDefenseEndpoint:
             if self.config.require_retry_token and not token and not self.config.verify_initial_aead_before_retry:
                 return self._issue_retry_response(t0_ns, in_len, peer_addr, dcid, scid, ts_us)
 
-            # Token check prior to AEAD decryption if token is present (avoids wasting AEAD on forged tokens)
+            # Token check prior to AEAD decryption if token is present (avoids wasting AEAD on forged tokens).
+            # Defer replay consumption until after AEAD succeeds to prevent pre-AEAD token-burn DoS.
+            token_meta = None
+            token_reason = ""
             if self.config.require_retry_token and token:
-                ok, reason, _meta = self.token_engine.verify_token(
+                ok, token_reason, token_meta = self.token_engine.verify_token(
                     token=token,
                     client_ip=peer_addr[0],
                     expected_retry_scid=dcid,
                     now_us=ts_us,
+                    consume_replay=False,
                 )
                 if not ok:
-                    with self._lock:
-                        self.stats["invalid_tokens_dropped"] += 1
+                    self._record_token_failure_stat(token_reason)
                     return self._finish(
                         t0_ns,
                         False,
                         DefenseAction.DROP_SILENT,
-                        reason,
+                        token_reason,
                         in_len,
                         b"",
                         False,
@@ -603,6 +673,8 @@ class QuicDefenseEndpoint:
                     check_reserved_bits=True,
                 )
             except (InvalidTag, ValueError):
+                if self.config.enable_amp_aware_rate_limit:
+                    self.rate_limiter.record_aead_failure(peer_addr[0], now_us=ts_us)
                 with self._lock:
                     self.stats["initial_aead_failed"] += 1
                 return self._finish(
@@ -622,7 +694,30 @@ class QuicDefenseEndpoint:
                 return self._issue_retry_response(t0_ns, in_len, peer_addr, unprot.dcid, unprot.scid, ts_us)
 
             if self.config.require_retry_token:
+                if token_meta is not None and self.config.token_anti_replay_cache_size > 0:
+                    c_ok, c_reason = self.token_engine.mark_token_consumed(
+                        token=unprot.token,
+                        issued_at_us=token_meta.issued_at_us,
+                        now_us=ts_us,
+                        peer_tuple=(peer_addr[0], peer_addr[1], unprot.dcid, unprot.packet_number),
+                    )
+                    if not c_ok:
+                        self._record_token_failure_stat(c_reason)
+                        return self._finish(
+                            t0_ns,
+                            False,
+                            DefenseAction.DROP_SILENT,
+                            c_reason,
+                            in_len,
+                            b"",
+                            False,
+                        )
+                if token_reason == "RETRY_TOKEN_VALID_GRACE":
+                    with self._lock:
+                        self.stats["retry_grace_accepts"] += 1
                 self.amp_ledger.mark_validated(peer_addr)
+                if self.config.enable_amp_aware_rate_limit:
+                    self.rate_limiter.record_validated(peer_addr[0], now_us=ts_us)
                 server_scid = unprot.dcid
                 self.migration_guard.register_session(server_scid, peer_addr)
                 flight = self._build_protected_initial_flight(
@@ -711,16 +806,17 @@ class QuicDefenseEndpoint:
                 if not pkt.token:
                     return self._issue_retry_response(t0_ns, in_len, peer_addr, pkt.dcid, pkt.scid, ts_us)
 
-                # Token present: verify IP, RSCID == pkt.dcid, and TTL
+                # Token present: verify IP, RSCID == pkt.dcid, TTL, and optional single-use replay cache
                 ok, reason, _meta = self.token_engine.verify_token(
                     token=pkt.token,
                     client_ip=peer_addr[0],
                     expected_retry_scid=pkt.dcid,
                     now_us=ts_us,
+                    consume_replay=True,
+                    peer_tuple=(peer_addr[0], peer_addr[1], pkt.dcid, pkt.packet_number),
                 )
                 if not ok:
-                    with self._lock:
-                        self.stats["invalid_tokens_dropped"] += 1
+                    self._record_token_failure_stat(reason)
                     return self._finish(
                         t0_ns,
                         False,
@@ -730,7 +826,12 @@ class QuicDefenseEndpoint:
                         b"",
                         False,
                     )
+                if reason == "RETRY_TOKEN_VALID_GRACE":
+                    with self._lock:
+                        self.stats["retry_grace_accepts"] += 1
                 self.amp_ledger.mark_validated(peer_addr)
+                if self.config.enable_amp_aware_rate_limit:
+                    self.rate_limiter.record_validated(peer_addr[0], now_us=ts_us)
                 server_scid = pkt.dcid
                 self.migration_guard.register_session(server_scid, peer_addr)
                 flight = self._build_handshake_flight(

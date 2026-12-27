@@ -13,15 +13,23 @@ from .quic_adversary import (
     QuicStage1Evaluator,
     assert_isolated_loopback,
 )
+from .stage3_evaluators import (
+    LossReorderRecoverySweepEvaluator,
+    RateLimitingEvaluationHarness,
+    TokenRotationSweepEvaluator,
+)
 
 __all__ = [
     "DEFAULT_JITTER_PROFILES",
     "IsolatedLoopbackQuicServer",
     "IsolatedQuicTransportServer",
+    "LossReorderRecoverySweepEvaluator",
     "NetworkImpairmentProxy",
     "ProtectedInitialAttacker",
     "QuicSpoofAndReplayAttacker",
     "QuicStage1Evaluator",
     "QuicStage2Evaluator",
+    "RateLimitingEvaluationHarness",
+    "TokenRotationSweepEvaluator",
     "assert_isolated_loopback",
 ]

@@ -32,12 +32,21 @@ from .retry_shield import (
     StatelessRetryTokenEngine,
     ZeroRttStrikeRegister,
 )
+from .stage3_controls import (
+    SUPPORTED_KEY_UPDATE_MODES,
+    AmplificationAwareRateLimiter,
+    KeyUpdatingRetryTokenEngine,
+    estimate_retry_wire_len,
+    extract_client_prefix,
+)
 
 __all__ = [
+    "AmplificationAwareRateLimiter",
     "AntiAmplificationLedger",
     "ConnectionMigrationGuard",
     "INITIAL_SALT_V1",
     "InvalidTag",
+    "KeyUpdatingRetryTokenEngine",
     "PATH_CHALLENGE_FRAME_TYPE",
     "PATH_RESPONSE_FRAME_TYPE",
     "QUIC_V1_VERSION",
@@ -46,6 +55,7 @@ __all__ = [
     "QuicWireCodec",
     "RETRY_INTEGRITY_KEY_V1",
     "RETRY_INTEGRITY_NONCE_V1",
+    "SUPPORTED_KEY_UPDATE_MODES",
     "SUPPORTED_PACKET_SUITES",
     "StatelessRetryTokenEngine",
     "ZeroRttStrikeRegister",
@@ -57,6 +67,8 @@ __all__ = [
     "derive_packet_protection_keys",
     "encode_packet_number",
     "encode_varint",
+    "estimate_retry_wire_len",
+    "extract_client_prefix",
     "hkdf_expand_label",
     "hkdf_extract_sha256",
     "parse_initial_header_bounds",

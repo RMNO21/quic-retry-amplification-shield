@@ -5,6 +5,8 @@
 \usepackage{booktabs}
 \usepackage{graphicx}
 \usepackage{url}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
 \usepackage{tikz}
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.18}
@@ -12,7 +14,7 @@
 
 \begin{document}
 
-\title{Stateless Address Validation, Full Initial AEAD/Header Protection, 0-RTT Anti-Replay, and Path-Challenge Migration Defense for QUIC}
+\title{Stateless Address Validation, Key-Updating Retry Rotation, Amplification-Aware Rate Limiting, and Path-Challenge Defense for QUIC}
 
 \author{\IEEEauthorblockN{Raman Tondro}
 \IEEEauthorblockA{\textit{Transport \& Network Security} \\
@@ -23,43 +25,191 @@ tondroraman83@gmail.com}
 \maketitle
 
 \begin{abstract}
-By decoupling connection establishment from TCP's three-way handshake, QUIC (RFC~9000) exposes servers to asymmetric UDP reflection amplification on unvalidated \texttt{Initial} packets, replay of TLS~1.3 \texttt{0-RTT} payloads, and off-path \texttt{1-RTT} connection migration spoofing. Although RFC~9000 Section~8.1 caps unvalidated outbound traffic at three times the inbound byte count, padding \texttt{Initial} datagrams to the mandatory 1,200-byte floor still permits a full 3.00x reflection factor whenever servers answer directly with TLS certificate flights. We present \textbf{QUIC-Retry-Amplification-Shield}, a Red/Blue transport defense engine implementing an RFC~9000 wire codec, RFC~9001 full packet and header protection (\texttt{AEAD\_AES\_128\_GCM}, \texttt{AEAD\_AES\_256\_GCM}, and \texttt{AEAD\_CHACHA20\_POLY1305}, verified byte-for-byte against RFC~9001 Appendix~A.1--A.5), \texttt{AES-128-GCM} Retry Integrity Tags, dual-secret stateless Retry tokens, a \texttt{3x} anti-amplification byte ledger, a bounded \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE}/\texttt{PATH\_RESPONSE} migration authentication. In Stage~1 evaluations on Linux \texttt{7.0.0-44-generic} (Python~3.14.4, OpenSSL~C), stateless Retry reduced 400-packet spoofed \texttt{Initial} flood amplification from 5.760x (72.00x undersized) and 2.880x (\texttt{3x}-only) down to 0.091x while blocking 500/500 \texttt{0-RTT} replays and 100/100 migration hijacks. In Stage~2 evaluations on Linux \texttt{6.18.65} (\texttt{Xeon Platinum 8581C}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2), full 1,200-byte \texttt{AES-128-GCM} \texttt{Initial} protection and unprotection averaged 12.10~$\mu$s and 15.34~$\mu$s. An ordering ablation quantified a clear Pareto boundary: running AEAD verification before \texttt{Retry} halved mixed-flood egress from 45,110~B (0.0926x) to 22,755~B (0.0467x) and eliminated forged-AEAD Retry reflection (0.0931x to 0.0000x), at 3.03x higher per-datagram CPU cost (39.62~$\mu$s vs.\ 13.05~$\mu$s). Live multi-client tests over isolated \texttt{127.0.0.1} UDP and \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} sockets sustained 100.00\% handshake completion up to 16 concurrent clients (675.4--707.7~hs/s, 0.0414x--0.0470x attack amplification) and recovered 32/32 handshakes across stochastic jitter, 12\% loss, 25\% reordering, and 5\% duplication.
+By replacing TCP's three-way handshake with UDP datagrams carrying TLS~1.3 cryptographic frames, QUIC (RFC~9000) exposes servers to asymmetric reflection amplification on unvalidated \texttt{Initial} packets, volumetric \texttt{Retry} exhaustion under distributed spoofing, replay of TLS~1.3 \texttt{0-RTT} early data, and off-path \texttt{1-RTT} connection-migration spoofing. Although RFC~9000 Section~8.1 caps unvalidated outbound responses at three times the inbound byte count, padding \texttt{Initial} packets to the mandatory 1,200-byte floor still permits a full 3.00x reflection factor whenever servers answer directly with certificate flights. We present \textbf{QUIC-Retry-Amplification-Shield}, a dual Red/Blue transport security engine implementing an RFC~9000 wire codec, full RFC~9001 packet and header protection (\texttt{AEAD\_AES\_128\_GCM}, \texttt{AEAD\_AES\_256\_GCM}, and \texttt{AEAD\_CHACHA20\_POLY1305}, verified byte-for-byte against RFC~9001 Appendix~A.1--A.5), \texttt{AES-128-GCM} Retry Integrity Tags, key-updating stateless Retry tokens with bounded grace rings and zeroized eviction, amplification-aware prefix rate limiting, a fail-closed \texttt{BLAKE2b} \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE}/\texttt{PATH\_RESPONSE} migration authentication. Across executed Stage~1--3 evaluations archived in raw JSON telemetry, stateless Retry reduced 400-packet spoofed \texttt{Initial} flood amplification from 5.760x (72.00x undersized) and 2.880x (\texttt{3x}-only) down to 0.091x, while checking RFC~9001 AEAD before \texttt{Retry} eliminated forged-AEAD reflection (0.0931x to 0.0000x) at 3.03x higher per-datagram drop latency (39.62~$\mu$s vs.\ 13.05~$\mu$s). Stage~3 evaluations on Linux \texttt{6.18.65} (\texttt{Xeon Platinum 8581C}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2) further show that amplification-aware \texttt{/24} rate limiting caps a 4,000-packet distributed valid-key flood at 9,180~B egress (0.00191x, 98.00\% dropped, 40/40 benign handshakes preserved) versus 462,076~B (0.09627x) unthrottled, and cuts forged-AEAD \texttt{Retry} egress by 96.4\% (112,460~B to 4,023~B). We also uncover and resolve two subtle protocol interactions: deferring single-use Retry consumption until after AEAD authentication prevents pre-AEAD token-burn DoS, while switching from \texttt{strict\_single\_use} to \texttt{tuple\_idempotent} Retry tracking lifts live UDP completion at 25\% loss from 78.12\% (20 false PTO drops) to 96.88\% (0 false drops) and sustains 32/32 handshakes at 50\% reordering and 20\% duplication with strictly 8/8 unique \texttt{0-RTT} accepts.
 \end{abstract}
 
 \begin{IEEEkeywords}
-QUIC Security, RFC 9000, RFC 9001, Header Protection, Retry Integrity Tag, Amplification Defense, 0-RTT Anti-Replay, Connection Migration.
+QUIC Security, RFC 9000, RFC 9001, Header Protection, Retry Token Rotation, Amplification Defense, Rate Limiting, 0-RTT Anti-Replay, Connection Migration.
 \end{IEEEkeywords}
 
-\section{Introduction \& Threat Model}
-QUIC~\cite{iyengar2021quic} integrates TLS~1.3~\cite{rescorla2018tls13,thomson2021quictls} directly over UDP to reduce handshake latency, power HTTP/3~\cite{bishop2022http3}, and enable Connection-ID (CID) mobility across NAT rebindings. Loss detection and recovery operate explicitly on encrypted packet numbers~\cite{iyengar2021recovery}, while QUIC Version~2~\cite{duke2023quicv2} preserves the same security architecture with distinct salts and HKDF labels. Similar datagram security trade-offs appear in DTLS~1.3~\cite{rescorla2022dtls13}, yet QUIC's tight coupling of initial unauthenticated keys, stateless \texttt{Retry}, \texttt{0-RTT} resumption, and address migration creates a distinct DoS surface~\cite{lychev2015quic,nawrocki2021quicsand,joarder2024exploring}.
+\section{Introduction}
+Modern encrypted transport stacks increasingly run over UDP rather than TCP~\cite{eddy2022tcp} to remove head-of-line blocking, compress handshake latency, and preserve sessions across roaming addresses. QUIC~\cite{iyengar2021quic,thomson2021invariants} integrates TLS~1.3~\cite{rescorla2018tls13,thomson2021quictls} with ALPN negotiation~\cite{friedl2014alpn} to carry HTTP/3~\cite{bishop2022http3} and DNS over QUIC~\cite{huitema2022doq}, extending Google's original deployment experience~\cite{langley2017quic}. Recovery and congestion control operate directly over encrypted packet numbers~\cite{iyengar2021recovery}, while manageability and applicability trade-offs reflect encrypted transport headers~\cite{kuhlewind2022applicability,kuhlewind2022manageability}. Compatible version negotiation~\cite{schinazi2023cvn} and QUIC Version~2~\cite{duke2023quicv2} retain the same address-validation and key-derivation architecture with updated salts and HKDF labels.
 
-Without prior source-address validation, servers answering spoofed \texttt{Initial} datagrams with multi-kilobyte certificate flights serve as UDP reflection amplifiers~\cite{nawrocki2021quicsand}. Implementation diversity across stacks amplifies these risks~\cite{marx2020same}, and formal specification testing has uncovered subtle state-machine edge cases~\cite{mcmillan2019formal}. Beyond reflection, \texttt{0-RTT} early-data packets remain vulnerable to replay attacks~\cite{cao2019zerortt}, and shared address-validation tokens introduce subtle cross-connection trade-offs~\cite{sy2019shared}.
+UDP eliminates the kernel-level three-way return-routability handshake that protects TCP servers (alongside SYN cookies~\cite{eddy2007syn}), exposing QUIC endpoints to reflection amplification abuse reminiscent of classic UDP DDoS protocols~\cite{rossow2014amp}. Field measurements by Nawrocki et al.~\cite{nawrocki2021quicsand} confirmed active QUIC \texttt{Initial} flooding events in Internet background radiation and observed limited deployment of \texttt{Retry} responses during early rollouts. Recent surveys and reviews~\cite{chatzoglou2023revisiting,joarder2024exploring,alasali2026quic} highlight that protocol conformance, implementation diversity~\cite{marx2020same,seemann2020interop}, token lifecycle management, and legitimate-client resilience under active floods remain difficult to balance simultaneously.
 
-We consider an off-path adversary $\mathcal{A}$ capable of: (1) transmitting spoofed-source \texttt{Initial} floods using undersized (50~B) or padded (1,200~B) datagrams; (2) injecting valid-key 1,200-byte \texttt{Initial} packets derived from the public RFC~9001 salt, as well as forged 1,200-byte packets carrying corrupted AEAD tags, mutated ciphertext, altered header-protection bits, random bodies, or truncated \texttt{Length} fields insufficient for header-protection sampling; (3) replaying captured \texttt{0-RTT} early-data packets across spoofed peers and network duplicates; and (4) forging \texttt{Retry} integrity tags, replaying stolen Retry tokens across source addresses, or spoofing \texttt{1-RTT} source addresses with guessed \texttt{PATH\_RESPONSE} frames.
+This paper designs, implements, and empirically evaluates \textbf{QUIC-Retry-Amplification-Shield} across three incremental engineering stages. Every reported metric is derived directly from executed tests and raw JSON telemetry archived under \texttt{data/}. Our explicit contributions are:
+\begin{enumerate}
+    \item \textbf{RFC-Exact Wire \& Cryptographic Core:} A Python/OpenSSL~C engine implementing RFC~9000 framing and full RFC~9001 packet and header protection across \texttt{AES-128-GCM}, \texttt{AES-256-GCM}, and \texttt{ChaCha20-Poly1305}, verified byte-for-byte against RFC~9001 Appendix~A.1--A.5.
+    \item \textbf{AEAD-vs.-Retry Ordering Ablation:} Empirical quantification of the Pareto boundary between running Initial AEAD verification before \texttt{Retry} (0.0000x forged-AEAD egress, 39.62~$\mu$s drop latency) and issuing \texttt{Retry} before AEAD (0.0931x forged-AEAD egress, 13.05~$\mu$s drop latency).
+    \item \textbf{Key-Updating Stateless Retry Rotation:} A dual-mode epoch engine comparing deterministic \texttt{hkdf\_ratchet} (supporting KMS-free anycast fleet synchronization) against \texttt{csprng} rotation (blocking post-compromise future token forgery), paired with configurable grace rings, buffer zeroization, and automatic time/volume triggers.
+    \item \textbf{Amplification-Aware Prefix Rate Limiting:} A bounded LRU token-bucket controller aggregating IPv4~\texttt{/24}, IPv6~\texttt{/48}, and \texttt{AF\_UNIX} namespaces that weights Retry egress cost by observed AEAD failure and Retry-conversion abuse signals, evaluated across distributed floods, shared-NAT collateral regimes, and live loopback sockets.
+    \item \textbf{Root-Cause Protocol Interaction Analysis:} Experimental discovery and mitigation of pre-AEAD Retry token-burn DoS (resolved via post-AEAD atomic commit) and loss-induced \texttt{strict\_single\_use} Retry PTO starvation (resolved via \texttt{tuple\_idempotent} tracking, lifting 25\%-loss completion from 78.12\% to 96.88\% with zero false drops).
+\end{enumerate}
 
-\section{Protocol \& Defense Architecture}
+\section{Background \& Formal Threat Model}
 
-\subsection{Wire Codec \& Full RFC 9001 Packet/Header Protection}
-\texttt{QuicWireCodec} implements zero-dependency RFC~9000 Section~16 variable-length integers (\texttt{1/2/4/8}~B), Long Header (\texttt{Initial}, \texttt{0-RTT}, \texttt{Handshake}, \texttt{Retry}) and Short Header (\texttt{1-RTT}) framing, \texttt{PATH\_CHALLENGE} (\texttt{0x1A}) / \texttt{PATH\_RESPONSE} (\texttt{0x1B}) frames, RFC~9001 Section~5.2 \texttt{HKDF-Expand-Label}~\cite{krawczyk2010hkdf} Initial key derivation, and RFC~9001 Section~5.8 \texttt{AES-128-GCM}~\cite{mcgrew2008aead} Retry Integrity Tags over the Retry Pseudo-Packet.
+\subsection{Datagram Security Context}
+QUIC shares core challenges with DTLS~1.2~\cite{rescorla2012dtls12} and DTLS~1.3~\cite{rescorla2022dtls13}, including Connection-ID mobility across NAT rebindings~\cite{rescorla2022cid} and cryptographic hygiene guidance~\cite{sheffer2022bcp195}. Stateless cookie defenses in DNS~\cite{eastlake2016cookies,sury2021cookies} similarly rotate server secrets across anycast nodes to defend UDP services against off-path spoofing and reflection without maintaining unbounded handshake state. However, QUIC combines three mechanisms that interact sharply under adversarial load: (i) publicly derivable \texttt{Initial} packet-protection keys seeded from the client's Destination Connection ID (\texttt{DCID}); (ii) stateless \texttt{Retry} tokens paired with a strict \texttt{3x} pre-validation byte budget; and (iii) TLS~1.3 \texttt{0-RTT} resumption tickets alongside unauthenticated source-address changes on \texttt{1-RTT} Short Header packets.
 
-Stage~2 adds \texttt{QuicPacketProtection} (\texttt{packet\_protection.py}), which implements full RFC~9001 Sections~5.1--5.4 AEAD payload sealing and header protection across \texttt{AEAD\_AES\_128\_GCM}, \texttt{AEAD\_AES\_256\_GCM}, and \texttt{AEAD\_CHACHA20\_POLY1305}~\cite{nir2018chacha}. RFC~9001 mandates \texttt{AEAD\_AES\_128\_GCM} for QUIC~v1 \texttt{Initial} packets; we also expose \texttt{AES-256-GCM} and \texttt{ChaCha20-Poly1305} under the same HKDF labels for comparative benchmarking and \texttt{1-RTT} protection. Packet numbers follow RFC~9000 Appendix~A.2 truncation and Appendix~A.3 reconstruction. Header protection samples 16~bytes starting at $\text{pn\_offset}+4$ and computes a 5-byte mask via \texttt{AES-ECB} (AES suites) or raw \texttt{ChaCha20} with \texttt{sample[0..3]} as the 32-bit little-endian counter and \texttt{sample[4..15]} as the 96-bit nonce. The mask XORs bits \texttt{0x0F} (Long Header) or \texttt{0x1F} (Short Header) of byte~0 plus the truncated packet-number bytes. Reserved bits (\texttt{0x0C} Long, \texttt{0x18} Short) are verified zero after unmasking. Pre-encryption \texttt{0x00} \texttt{PADDING} frames expand \texttt{Initial} datagrams to exactly 1,200~bytes, and post-\texttt{Retry} \texttt{Initial} flights re-key both client and server secrets under the newly assigned \texttt{Retry SCID} (\texttt{RSCID}), matching RFC~9001 Section~5.2.
+\subsection{Adversarial Model}
+We consider an off-path network adversary $\mathcal{A}$ (and, for key-compromise and \texttt{0-RTT}/token replay scenarios, an adversary capable of passive capture of prior packets or single-epoch secret leakage) with the following capabilities:
+\begin{itemize}
+    \item \textbf{T1 (Spoofed-Source Initial Reflection):} Transmit undersized (50~B) or padded (1,200~B) \texttt{Initial} datagrams with forged source addresses inside RFC~5737 test prefixes~\cite{arkko2010testnet} to trigger oversized server certificate flights.
+    \item \textbf{T2 (Forged AEAD \& Malformed Header Protection):} Craft 1,200-byte \texttt{Initial} datagrams with corrupted AEAD tags, mutated ciphertext, flipped header-protection mask bits, random bodies, or \texttt{Length} fields smaller than 20~bytes (insufficient for the 16-byte header-protection sample).
+    \item \textbf{T3 (Distributed Valid-Key Retry Exhaustion):} Derive genuine \texttt{Initial} packets using the public RFC~9001 salt and flood from multiple spoofed \texttt{/24} prefixes (or share a \texttt{/24} NAT prefix with benign clients) to force unbounded \texttt{Retry} egress and HKDF/AEAD CPU consumption.
+    \item \textbf{T4 (Retry Token Forgery, Replay \& Token-Burn DoS):} Forge \texttt{Retry} Integrity Tags, replay stolen tokens across distinct source IPs/ports/packet numbers, guess future epoch keys from a leaked epoch secret $K_E$, or copy a legitimate token into a corrupted \texttt{Initial} ciphertext to burn the victim's single-use token prior to authentication.
+    \item \textbf{T5 (0-RTT Early-Data Replay):} Replay captured TLS~1.3 \texttt{0-RTT} packets across spoofed peers or exploit network duplication to trigger duplicate server execution~\cite{cremers2016tls13,cao2019zerortt}.
+    \item \textbf{T6 (Off-Path 1-RTT Path Hijacking):} Transmit Short Header packets carrying an observed active \texttt{DCID} from a spoofed source address with guessed \texttt{PATH\_RESPONSE} payloads to hijack or redirect traffic.
+\end{itemize}
+
+\section{Related Work}
+Prior transport-security research addresses pieces of this threat surface individually. Classic TCP SYN flooding defenses rely on stateless cookies~\cite{eddy2007syn} and, more recently, client-side proofs of work such as SYN PoW~\cite{delaughter2025synpow} to shift work onto senders before replying. In QUIC, Lychev et al.~\cite{lychev2015quic} proved cryptographic security properties of early gQUIC handshakes, while McMillan and Zuck~\cite{mcmillan2019formal} used formal specification testing to uncover state-machine flaws in IETF QUIC implementations. Sy~\cite{sy2019shared} studied shared address-validation tokens to avoid Retry RTT penalties across servers, and Cao et al.~\cite{cao2019zerortt} analyzed \texttt{0-RTT} attack and defense mechanics via finite-state models. On the systems side, TurboRetry~\cite{wu2026turboretry} offloads \texttt{Retry} packet generation onto programmable DPUs to raise volumetric flood throughput by 10--20$\times$. DNS Cookies~\cite{eastlake2016cookies,sury2021cookies} establish interoperable secret-rotation practices for stateless anycast UDP defense, informing our epoch-ring design. Table~\ref{tab:related} compares representative mechanisms against our integrated defense architecture.
+
+\begin{table*}[t]
+\caption{Comparison of Transport Address-Validation, Anti-Amplification, and Anti-Replay Mechanisms}
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{lccccccc}
+\toprule
+\textbf{System / Standard} & \textbf{Protocol} & \textbf{Anti-Amp.} & \textbf{AEAD/HP Order} & \textbf{Epoch Rotation} & \textbf{Prefix RL} & \textbf{0-RTT / Token Replay} & \textbf{Migration Auth.} \\
+\midrule
+TCP SYN Cookies (RFC~4987~\cite{eddy2007syn}) & TCP & Stateless ACK & N/A & Periodic secret & External & N/A & N/A \\
+SYN PoW (IEEE S\&P 2025~\cite{delaughter2025synpow}) & TCP & Zero egress & N/A & Challenge epoch & Client PoW & N/A & N/A \\
+DNS Cookies (RFC~7873/9018~\cite{eastlake2016cookies,sury2021cookies}) & UDP DNS & Compact error & N/A & Dual-secret grace & RRL (ext.) & None & N/A \\
+DTLS 1.2/1.3 (RFC~6347/9147~\cite{rescorla2012dtls12,rescorla2022dtls13}) & UDP DTLS & Cookie/HRR & Record AEAD & Ticket rotation & External & Anti-replay window & CID ext.~\cite{rescorla2022cid} \\
+QUIC v1 Spec (RFC~9000/9001~\cite{iyengar2021quic,thomson2021quictls}) & UDP QUIC & 3x + Retry & Implementation choice & Unspecified & Recommended & Optional register & \texttt{PATH\_CHALLENGE} \\
+Shared Token (Sy~\cite{sy2019shared}) & UDP QUIC & Skip Retry RTT & Standard & Shared KMS & External & Token reuse risk & Standard \\
+TurboRetry~\cite{wu2026turboretry} & UDP QUIC & DPU Retry offload & Retry-first & Extended token & HW line-rate & Partial & Host-side \\
+\textbf{QUIC-Retry-Amp-Shield} & \textbf{UDP QUIC} & \textbf{3x + Retry + Floor} & \textbf{Tunable + Ablated} & \textbf{HKDF / CSPRNG + Grace} & \textbf{Penalty-weighted LRU} & \textbf{BLAKE2b + Tuple-Idem.} & \textbf{CSPRNG + 3x cap} \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:related}
+\end{center}
+\end{table*}
+
+\section{System \& Protocol Design}
+
+\subsection{Wire Framing \& Full RFC 9001 Packet/Header Protection}
+\texttt{QuicWireCodec} (\texttt{quic\_codec.py}) implements zero-dependency RFC~9000 Section~16 variable-length integers (\texttt{1/2/4/8}~B), Long Header (\texttt{Initial}, \texttt{0-RTT}, \texttt{Handshake}, \texttt{Retry}) and Short Header (\texttt{1-RTT}) framing, \texttt{PATH\_CHALLENGE} (\texttt{0x1A}) / \texttt{PATH\_RESPONSE} (\texttt{0x1B}) frames, RFC~9001 Section~5.2 \texttt{HKDF-Expand-Label}~\cite{krawczyk2010hkdf} Initial key derivation, and RFC~9001 Section~5.8 \texttt{AES-128-GCM}~\cite{mcgrew2008aead} Retry Integrity Tags computed over the Retry Pseudo-Packet ($\text{len}(\text{ODCID}) \parallel \text{ODCID} \parallel \text{RetryWithoutTag}$).
+
+\texttt{QuicPacketProtection} (\texttt{packet\_protection.py}) implements RFC~9001 Sections~5.1--5.4 AEAD payload sealing and header protection across \texttt{AEAD\_AES\_128\_GCM}, \texttt{AEAD\_AES\_256\_GCM}, and \texttt{AEAD\_CHACHA20\_POLY1305}~\cite{nir2018chacha}. RFC~9001 mandates \texttt{AES-128-GCM} for QUIC~v1 \texttt{Initial} packets; we expose \texttt{AES-256-GCM} and \texttt{ChaCha20-Poly1305} under the same HKDF labels for comparative benchmarking and \texttt{1-RTT} protection. Packet numbers follow RFC~9000 Appendix~A.2 truncation and Appendix~A.3 window reconstruction. Header protection samples 16~bytes starting at $\text{pn\_offset}+4$ and computes a 5-byte mask via \texttt{AES-ECB} (AES suites) or raw \texttt{ChaCha20} with \texttt{sample[0..3]} as the 32-bit little-endian counter and \texttt{sample[4..15]} as the 96-bit nonce. The mask XORs bits \texttt{0x0F} (Long Header) or \texttt{0x1F} (Short Header) of byte~0 plus the truncated packet-number bytes. Reserved bits (\texttt{0x0C} Long, \texttt{0x18} Short) must equal zero after unmasking. Pre-encryption \texttt{0x00} \texttt{PADDING} frames expand \texttt{Initial} datagrams to exactly 1,200~bytes, and post-\texttt{Retry} \texttt{Initial} exchanges re-key both client and server secrets under the newly assigned \texttt{Retry SCID} (\texttt{RSCID}).
 
 \input{figures.tex}
 
-\subsection{Stateful Defense Pipeline \& Policy Ordering}
-As shown in Fig.~\ref{fig:pipeline}, \texttt{QuicDefenseEndpoint} enforces five ordered controls under \texttt{RLock} synchronization: (1) RFC~9000 Section~14.1 1,200-byte minimum \texttt{Initial} enforcement; (2) full RFC~9001 header-protection removal, reserved-bit validation, and AEAD tag verification (\texttt{parse\_initial\_header\_bounds} validates \texttt{Length} bounds before sampling, preventing truncated-sample crashes and respecting coalesced datagrams); (3) \texttt{AntiAmplificationLedger} capping unvalidated outbound responses at $3 \times \text{inbound\_bytes}$ paired with \texttt{StatelessRetryTokenEngine} minting IP-, ODCID-, and RSCID-bound \texttt{AES-256-GCM} or \texttt{ChaCha20-Poly1305} Retry tokens with dual-secret epoch rotation; (4) \texttt{ZeroRttStrikeRegister} recording 16-byte \texttt{BLAKE2b} ticket digests in a bounded, epoch-pruned \texttt{OrderedDict} that fails closed on saturation; and (5) \texttt{ConnectionMigrationGuard} issuing 64-bit CSPRNG \texttt{PATH\_CHALLENGE} probes before migrating any \texttt{DCID} path.
+\subsection{Key-Updating Stateless Retry Token Engine}
+\texttt{KeyUpdatingRetryTokenEngine} (\texttt{stage3\_controls.py}) mints AEAD-authenticated tokens (\texttt{AES-256-GCM} or \texttt{ChaCha20-Poly1305}) encrypting:
+\[
+\begin{aligned}
+\text{PT} =\;& \text{epoch}_{32} \parallel \text{ts\_us}_{64} \parallel |\text{ip}|_8 \parallel \text{ip} \\
+&\parallel |\text{ODCID}|_8 \parallel \text{ODCID} \parallel |\text{RSCID}|_8 \parallel \text{RSCID}
+\end{aligned}
+\]
+with associated data $\text{AAD} = \texttt{"QUIC\_RETRY\_TOKEN\_V1"} \parallel \text{epoch}_{32}$. Wire output is $\text{epoch}_{32} \parallel \text{nonce}_{96} \parallel \text{CT}$, yielding exact Retry packet sizes of:
+\[
+L_{\text{Retry}} = 70 + |\text{ip}| + |\text{ODCID}| + |\text{SCID}| + 2|\text{RSCID}|
+\]
+bytes (111~B for IPv4 \texttt{127.0.0.2} and 8-byte CIDs; 126~B for a 24-byte \texttt{AF\_UNIX} socket path). Active and grace keys sit in a bounded \texttt{OrderedDict} ring of size $1 + g$ ($g = \texttt{grace\_epochs}$). Rotation triggers manually, on elapsed time ($\Delta t \ge \texttt{rotation\_interval\_s}$), or on issuance volume ($\texttt{issues\_in\_epoch} \ge \texttt{max\_issues\_per\_epoch}$). Evicted \texttt{bytearray} buffers are overwritten with zeros prior to removal.
 
-A toggle (\texttt{verify\_initial\_aead\_before\_retry}) switches Gate~2 before or after emitting a \texttt{Retry} packet on empty-token \texttt{Initial} datagrams. Whenever a token is present, token verification always runs prior to AEAD decryption to avoid wasting HKDF and AEAD cycles on forged tokens.
+Two key-update schedules capture opposite deployment requirements:
+\begin{itemize}
+    \item \textbf{\texttt{hkdf\_ratchet}:} Computes $K_{E+1} = \text{HKDF-Expand-Label}(K_E, \texttt{"quic retry key"}, E+1, 32)$. Distributed anycast replicas sharing a root key step identically with zero inter-node RPC, at the cost that leaking $K_E$ permits deriving future epoch keys $K_{E+1}, \dots$.
+    \item \textbf{\texttt{csprng}:} Draws 32~bytes of fresh OS entropy per epoch via \texttt{os.urandom(32)}, eliminating forward key prediction after single-epoch compromise while requiring KMS distribution across replicas.
+\end{itemize}
+
+For optional Retry token anti-replay (RFC~9000 Section~8.1.3), the engine indexes 16-byte \texttt{BLAKE2b} digests~\cite{saarinen2015blake2} in a TTL-pruned, fail-closed \texttt{OrderedDict}. Crucially, we support two policies: \texttt{strict\_single\_use} (drops any duplicate token digest) and \texttt{tuple\_idempotent} (binds the consumed digest to $(\text{ip}, \text{port}, \text{RSCID}, \text{PN})$, allowing exact-tuple Initial PTO retransmissions while rejecting cross-port, cross-IP, or altered-PN replays).
+
+\subsection{Amplification-Aware Prefix Rate Limiter}
+Even compact 111-byte \texttt{Retry} packets allow volumetric egress and CPU exhaustion when an attacker floods thousands of valid-key \texttt{Initial} packets across spoofed addresses. \texttt{AmplificationAwareRateLimiter} enforces three ordered checks prior to calling \texttt{os.urandom} or \texttt{AES-GCM} token sealing (minimizing CPU spent on dropped floods):
+\begin{enumerate}
+    \item \textbf{Prefix Aggregation:} Maps IPv4 addresses to \texttt{/24}, IPv6 to \texttt{/48}, and \texttt{AF\_UNIX} paths to \texttt{unix:<dir>} inside a bounded LRU table (\texttt{max\_tracked\_prefixes}).
+    \item \textbf{Global \& Prefix Packet Buckets:} Microsecond-refill token buckets cap both global Retry velocity and per-prefix velocity. Rejected prefix checks refund the global token so noisy subnets cannot starve unrelated prefixes. Optional bounded validated-prefix reserve headroom softens collateral pressure on subnets with prior validated handshakes.
+    \item \textbf{Penalty-Weighted Egress Byte Bucket:} Deducts $L_{\text{Retry}} \times p$ bytes, where penalty $p \in [1, p_{\max}]$ escalates to $2\times$ or $4\times$ when a prefix accumulates $\ge 4$ AEAD failures (failure ratio $\ge 0.40$ or $\ge 0.75$) or $\ge 8$ retries with validation conversion below $15\%$ ($<5\%$ after 16 retries).
+\end{enumerate}
+
+\subsection{Ordered Six-Gate Defense Pipeline}
+Algorithm~\ref{alg:pipeline} specifies the complete \texttt{QuicDefenseEndpoint.process\_datagram} decision flow (depicted in Fig.~\ref{fig:pipeline}), executed under reentrant \texttt{RLock} synchronization.
+
+\begin{algorithm}[t]
+\caption{\texttt{QuicDefenseEndpoint} Initial Processing Pipeline}
+\label{alg:pipeline}
+\small
+\begin{algorithmic}[1]
+\Require Datagram $D$ of length $L$, peer $(\text{ip}, \text{port})$, timestamp $t$
+\State Record inbound bytes $L$ in \texttt{AntiAmplificationLedger}
+\If{$D$ is Long Header \texttt{Initial} and $L < 1200$} \Comment{Gate 1}
+    \State \Return \texttt{DROP\_SILENT}(\texttt{INITIAL\_UNDERSIZED\_DROP})
+\EndIf
+\State Parse $(\text{dcid}, \text{scid}, T, \text{off}_{\text{pn}}, \text{end})$ via \texttt{parse\_initial\_header\_bounds}
+\If{malformed or $\text{end} - \text{off}_{\text{pn}} < 20$} \Return \texttt{DROP\_SILENT} \EndIf
+\If{$T = \emptyset$ and $\neg \texttt{verify\_aead\_before\_retry}$}
+    \State \Return \textsc{EmitRetry}($\text{ip}, \text{port}, \text{dcid}, \text{scid}, L, t$)
+\EndIf
+\If{$T \neq \emptyset$} \Comment{Gate 2: read-only pre-check}
+    \State $(ok, r, \mu) \gets \texttt{verify\_token}(T, \text{ip}, \text{dcid}, t,$
+    \Statex \hspace{\algorithmicindent}\hspace{\algorithmicindent} $\text{consume}=\text{false})$
+    \If{$\neg ok$} \Return \texttt{DROP\_SILENT}($r$) \EndIf
+\EndIf
+\State Derive client Initial keys from \texttt{dcid}; unmask HP and open AEAD \Comment{Gate 3}
+\If{reserved bits $\neq 0$ or \texttt{InvalidTag}}
+    \State $\texttt{rate\_limiter.record\_aead\_failure}(\text{ip}, t)$
+    \State \Return \texttt{DROP\_SILENT}(\texttt{INITIAL\_AEAD\_AUTH\_FAILED})
+\EndIf
+\If{$T = \emptyset$}
+    \State \Return \textsc{EmitRetry}($\text{ip}, \text{port}, \text{dcid}, \text{scid}, L, t$)
+\EndIf
+\If{$\texttt{anti\_replay\_cache} > 0$} \Comment{Gate 4: post-AEAD commit}
+    \State $\tau \gets (\text{ip}, \text{port}, \text{dcid}, \text{pn})$
+    \State $(ok_c, r_c) \gets \texttt{mark\_consumed}(T, \mu.\text{ts}, t, \tau)$
+    \If{$\neg ok_c$} \Return \texttt{DROP\_SILENT}($r_c$) \EndIf
+\EndIf
+\State Mark $(\text{ip}, \text{port})$ validated; register $\text{dcid}$; update RL conversion
+\State \Return \texttt{ACCEPT\_HANDSHAKE}(protected Server \texttt{Initial} flight)
+\Procedure{EmitRetry}{$\text{ip}, \text{port}, \text{dcid}, \text{scid}, L, t$}
+    \State $L_R \gets 70 + |\text{ip}| + |\text{dcid}| + |\text{scid}| + 2|\text{RSCID}|$
+    \State \textbf{if} RL enabled and $\neg \texttt{allow\_retry}(\text{ip}, L_R, L, t)$ \textbf{then return} \texttt{DROP\_RATE\_LIMIT}
+    \State Mint token under active epoch (auto-rotate if due); encode \texttt{Retry} + tag
+    \State \textbf{if} $3\times$ ledger rejects $L_R$ \textbf{then return} \texttt{DROP\_AMP\_BUDGET}
+    \State \Return \texttt{ISSUE\_RETRY}(compact \texttt{Retry} packet)
+\EndProcedure
+\end{algorithmic}
+\end{algorithm}
+
+\section{Security Analysis}
+We separate analytical security arguments from empirical property checks (noting that a full automated 8-invariant property audit across hundreds of randomized trials is scheduled for Stage~4).
+
+\subsection{Analytical Arguments}
+\textbf{Proposition 1 (Pre-Validation Amplification Bound).}
+For any unvalidated peer address $a = (\text{ip}, \text{port})$ receiving $B_{\text{in}}$ bytes, outbound bytes satisfy $B_{\text{out}}(a) \le 3 B_{\text{in}}(a)$ whenever \texttt{enforce\_3x\_anti\_amplification} is enabled. When Gate~1 and Gate~4 are active, every undersized \texttt{Initial} ($L < 1200$~B) yields $0$~B egress, and every valid-key \texttt{Initial} without a token yields at most $L_R \approx 111$--$126$~B, bounding per-packet amplification to $\le 0.105\times$ for IPv4/short-\texttt{AF\_UNIX} peers. Over a prefix $P$ with active rate limiting, cumulative Retry egress in window $\Delta t$ is bounded by $B_{\text{burst}} + r_{\text{egress}} \cdot \Delta t$ divided by the active penalty $p \in [1, p_{\max}]$.
+
+\textbf{Proposition 2 (Token Unforgeability \& Epoch Isolation).}
+Under IND-CCA2 / INT-CTXT security of \texttt{AES-256-GCM}~\cite{mcgrew2008aead} or \texttt{ChaCha20-Poly1305}~\cite{nir2018chacha}, an adversary without the active or grace secret cannot forge a valid token for arbitrary $(\text{ip}, \text{ODCID}, \text{RSCID}, \text{epoch})$ except with negligible tag-forgery probability $2^{-128}$. Because $\text{epoch}_{32}$ is authenticated inside both AAD and plaintext, ciphertext substitution across epochs fails tag verification. Under \texttt{csprng} rotation, revealing $K_E$ leaks zero information about $K_{E+1}$, preventing post-compromise future forgery. Under \texttt{hkdf\_ratchet}, leaking $K_E$ compromises $K_{E+j}$ ($j \ge 1$) deterministically until reseeded with fresh entropy; evicted keys ($< E - g$) are zeroized in-place inside \texttt{bytearray} buffers.
+
+\textbf{Proposition 3 (Pre-AEAD Token-Burn Resistance \& Replay Isolation).}
+By setting \texttt{consume\_replay=false} at Gate~2 and invoking \texttt{mark\_token\_consumed} strictly after Gate~3 verifies the RFC~9001 Initial AEAD tag and reserved bits, an attacker copying a valid token $T$ into a tampered ciphertext cannot insert $\text{BLAKE2b}(T)$ into the replay table. For \texttt{0-RTT} data, \texttt{ZeroRttStrikeRegister} fails closed on capacity saturation rather than evicting live entries, preventing eviction-based replay resurrection within the epoch window. Under \texttt{tuple\_idempotent}, duplicate \texttt{Initial} packets match only if $(\text{ip}, \text{port}, \text{RSCID}, \text{PN})$ all match the recorded tuple; any cross-port, cross-IP, or different-PN reuse is rejected as \texttt{RETRY\_TOKEN\_REPLAYED}.
+
+\textbf{Proposition 4 (Off-Path Migration Soundness).}
+Because \texttt{ConnectionMigrationGuard} never mutates \texttt{\_active\_paths[dcid]} until a 64-bit CSPRNG \texttt{PATH\_CHALLENGE} matches in constant time (\texttt{secrets.compare\_digest}), an off-path attacker lacking visibility on the candidate path guesses correctly with probability $2^{-64}$ per trial while being bounded by candidate-path \texttt{3x} accounting.
+
+\subsection{Implemented Deterministic \& Adversarial Verification}
+All 22/22 \texttt{pytest} cases pass in 2.36~s, covering RFC~9001 Appendix~A.1--A.5 exact byte vectors, packet-number reconstruction boundaries (RFC~9000 Appendix~A.3), short HP-sample rejection, all four AEAD mutation classes across three cipher suites, dual-node \texttt{hkdf\_ratchet} parity, time and volume auto-rotation, buffer zeroization, pre-AEAD token-burn resistance, \texttt{tuple\_idempotent} cross-port and altered-PN blocking, LRU prefix eviction, penalty escalation to $4.0\times$, live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP rate limiting, and mid-flight rotation recovery.
+
+\section{Implementation \& Experimental Setup}
+All live network harnesses enforce strict host isolation via \texttt{assert\_isolated\_loopback} (permitting only \texttt{127.0.0.0/8} and \texttt{::1}) or private mode-\texttt{0700} \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} directories (\texttt{/tmp/qr\_*}) removed deterministically on shutdown. Default host interfaces, routing tables, and \texttt{/etc/resolv.conf} remain untouched. Synthetic attacker and benign IP prefixes use RFC~5737 documentation blocks (\texttt{192.0.2.0/24}, \texttt{198.51.100.0/24}, \texttt{203.0.113.0/24})~\cite{arkko2010testnet}.
+
+In Linux production deployments, similar isolation can be constructed with \texttt{ip netns}, \texttt{veth} pairs, and \texttt{tc netem}; in our cloud evaluation environment, \texttt{NetworkImpairmentProxy} provides deterministic seeded Gaussian delay/jitter, random packet loss, reordering, and duplication purely in userspace over \texttt{127.0.0.1} UDP without requiring root \texttt{CAP\_NET\_ADMIN} privileges.
+
+\textbf{Hardware/Software Environments:} Stage~1 executed on Linux \texttt{7.0.0-44-generic} (Python~3.14.4, OpenSSL~C). Stages~2 and~3 executed on Linux \texttt{6.18.65} (\texttt{INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2). Raw JSON telemetry is archived in \texttt{data/stage2\_results.json} and \texttt{data/stage3\_results.json}.
+
+\textbf{CPython GIL vs.\ C/Rust/DPDK Note:} Cryptographic primitives (\texttt{AES-GCM}, \texttt{ChaCha20-Poly1305}, \texttt{AES-ECB}, \texttt{HKDF-SHA256}, \texttt{BLAKE2b}) execute inside OpenSSL~C, while wire parsing, token-bucket updates, and \texttt{selectors.DefaultSelector} loops execute in CPython under a shared \texttt{RLock} and the GIL. Absolute microsecond latencies and \texttt{hs/s} throughput therefore reflect userspace reference performance rather than kernel-bypass XDP/DPDK or DPU-offloaded~\cite{wu2026turboretry} C/Rust production stacks; relative ratios (amplification factors, drop percentages, ordering trade-offs, and recovery rates) transfer directly across implementations.
 
 \section{Empirical Evaluation}
 
-All socket experiments run strictly on isolated loopback addresses (\texttt{127.0.0.1}, \texttt{127.0.0.2}) enforced by \texttt{assert\_isolated\_loopback} or private mode-\texttt{0700} \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} directories (\texttt{/tmp/qr\_*}) cleaned up deterministically on shutdown. Default host interfaces, gateways, and \texttt{/etc/resolv.conf} remain untouched. Stage~1 and Stage~2 executed on distinct hosts and are labeled separately below.
-
-\subsection{Stage 1 Baseline Results (Linux 7.0.0-44-generic, Python 3.14.4)}
-On Stage~1's baseline host (OpenSSL~C), \texttt{QuicWireCodec.encode\_initial} (1,200~B) averaged 2.69~$\mu$s (P99 5.26~$\mu$s, 350,053.6~ops/s) and \texttt{decode} averaged 4.08~$\mu$s (235,828.2~ops/s). RFC~9001 \texttt{AES-128-GCM} Retry tag signing and verification averaged 1.98~$\mu$s (468,179.8~ops/s) and 1.41~$\mu$s (640,195.0~ops/s). Stateless Retry token issue/verify averaged 4.49/4.82~$\mu$s (\texttt{AES-256-GCM}) and 3.61/4.66~$\mu$s (\texttt{ChaCha20-Poly1305}), while \texttt{ZeroRttStrikeRegister} checks averaged 1.41~$\mu$s (646,967.6~ops/s).
+\subsection{Stage 1 Baseline Summary (Linux 7.0.0-44-generic, Python 3.14.4)}
+On the Stage~1 host, \texttt{QuicWireCodec.encode\_initial} (1,200~B) averaged 2.69~$\mu$s (P99 5.26~$\mu$s, 350,053.6~ops/s) and \texttt{decode} averaged 4.08~$\mu$s (235,828.2~ops/s). RFC~9001 \texttt{AES-128-GCM} Retry tag signing and verification averaged 1.98~$\mu$s and 1.41~$\mu$s (640,195.0~ops/s verify), and \texttt{ZeroRttStrikeRegister} checks averaged 1.41~$\mu$s (646,967.6~ops/s). Table~\ref{tab:amp} shows Stage~1 reflection suppression across a 400-packet spoofed \texttt{Initial} flood (200$\times$50~B + 200$\times$1,200~B + 40 legitimate handshakes). \texttt{ZeroRttStrikeRegister} accepted 100/100 fresh tickets and blocked 500/500 replays (5.27~$\mu$s mean, 8.98~$\mu$s P99); \texttt{ConnectionMigrationGuard} blocked 100/100 off-path hijacks while completing 50/50 authenticated migrations.
 
 \begin{table}[htbp]
-\caption{Stage 1 Spoofed Initial Flood (200x50B + 200x1200B + 40 Legit)}
+\caption{Stage 1 Spoofed Initial Flood (200$\times$50B + 200$\times$1200B + 40 Legit)}
 \begin{center}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
@@ -76,10 +226,8 @@ On Stage~1's baseline host (OpenSSL~C), \texttt{QuicWireCodec.encode\_initial} (
 \end{center}
 \end{table}
 
-Table~\ref{tab:amp} summarizes Stage~1 reflection suppression. \texttt{ZeroRttStrikeRegister} accepted 100/100 fresh tickets and blocked 500/500 replays (5.27~$\mu$s mean, 8.98~$\mu$s P99). \texttt{ConnectionMigrationGuard} blocked 100/100 off-path hijacks while completing 50/50 authenticated migrations. Live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP tests confirmed 0.0925x flood amplification (11,100/120,000~B in 29.8~ms), 25/25 verified Retry handshakes, and 50/50 live \texttt{0-RTT} replay rejections.
-
-\subsection{Stage 2 RFC 9001 Vector Validation \& AEAD/HP Microbenchmarks}
-Stage~2 tests and benchmarks executed on Linux \texttt{6.18.65} (\texttt{INTEL(R) XEON(R) PLATINUM 8581C @ 2.10GHz}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2), with raw telemetry archived in \texttt{data/stage2\_results.json}. All 15/15 \texttt{pytest} checks passed, including exact byte-for-byte verification against RFC~9001 Appendix~A.1 (Initial keys), A.2 (1,200~B Client Initial), A.3 (Server Initial, \texttt{pn\_len=2}), A.4 (\texttt{Retry} integrity tag), and A.5 (\texttt{ChaCha20-Poly1305} Short Header packet, \texttt{pn=654360564}).
+\subsection{Stage 2 RFC 9001 AEAD/HP Microbenchmarks \& Ordering Ablation}
+Table~\ref{tab:stage2micro} reports Stage~2 microbenchmarks (3,000 iterations/op, 1,200~B). Two architectural costs stand out: \texttt{derive\_initial\_keys} (one \texttt{HKDF-Extract} plus eight \texttt{HKDF-Expand-Label} calls) consumes 22.36--23.77~$\mu$s, exceeding packet AEAD+HP cost itself, and AES-NI-accelerated \texttt{aes128\_gcm}/\texttt{aes256\_gcm} outperform \texttt{chacha20\_poly1305} on all four packet operations.
 
 \begin{table}[htbp]
 \caption{Stage 2 Full AEAD + HP Microbenchmarks (3,000 Iterations, 1,200~B)}
@@ -111,10 +259,7 @@ Stage~2 tests and benchmarks executed on Linux \texttt{6.18.65} (\texttt{INTEL(R
 \end{center}
 \end{table}
 
-Table~\ref{tab:stage2micro} reveals two systems effects. First, \texttt{derive\_initial\_keys} consumes 22.36--23.77~$\mu$s (one \texttt{HKDF-Extract} plus eight \texttt{HKDF-Expand-Label} calls), exceeding the combined AEAD+HP cost of protecting or unprotecting a 1,200-byte packet. Second, on hardware-accelerated x86\_64 (AES-NI/PCLMULQDQ), \texttt{aes128\_gcm} and \texttt{aes256\_gcm} outperformed \texttt{chacha20\_poly1305} across all four packet operations (e.g., 15.16--15.34~$\mu$s vs.\ 19.05~$\mu$s on \texttt{unprotect\_initial}). Single-run P99 spikes on \texttt{chacha20} \texttt{unprotect\_short\_1rtt} (88.43~$\mu$s vs.\ 14.83~$\mu$s P50) reflect VM scheduling jitter, motivating multi-trial dispersion analysis in future work.
-
-\subsection{Initial AEAD vs.\ Retry Ordering Ablation}
-We evaluated four defense orderings under a 500-packet mixed flood (487,100~B total: 100 undersized 50~B, 200 valid-key 1,200~B, and 200 forged-AEAD 1,200~B cycling \texttt{flip\_tag}, \texttt{flip\_ciphertext}, \texttt{flip\_hp\_byte}, and \texttt{random\_body}) plus 40 legitimate clients completing full \texttt{RSCID}-re-keyed handshakes.
+Table~\ref{tab:ablation} and Fig.~\ref{fig:ablation} quantify the AEAD-vs.-Retry ordering ablation on a 487,100~B mixed flood (100$\times$50~B undersized, 200 valid-key, and 200 forged-AEAD 1,200~B probes) plus 40 legitimate \texttt{RSCID}-re-keyed clients. \texttt{retry\_before\_initial\_aead} skips per-packet HKDF and AEAD-open on empty-token packets (13.05~$\mu$s vs.\ 39.62~$\mu$s, 3.03$\times$ lower CPU), yet emits 22,355~B of extra forged-flood Retry egress (0.0931x). \texttt{aead\_before\_retry} drops all 200 forged probes silently (0.0000x forged amplification, 49.6\% lower total egress: 22,755~B vs.\ 45,110~B). Live multi-client socket stress sustained 100.00\% handshake completion up to 16 concurrent clients: 675.4~hs/s on \texttt{loopback\_udp} (0.0414x attack amp., 111~B \texttt{Retry}) and 707.7~hs/s on \texttt{af\_unix\_dgram} (0.0470x, 126~B \texttt{Retry} due to Unix socket path length inside the encrypted token).
 
 \begin{table}[htbp]
 \caption{Stage 2 AEAD vs.\ Retry Ordering Ablation (487,100~B Flood + 40 Legit)}
@@ -135,63 +280,86 @@ We evaluated four defense orderings under a 500-packet mixed flood (487,100~B to
 \end{center}
 \end{table}
 
-Table~\ref{tab:ablation} and Fig.~\ref{fig:ablation} expose a concrete security-versus-CPU trade-off. Issuing \texttt{Retry} before decrypting empty-token \texttt{Initial} packets (\texttt{retry\_before\_initial\_aead}) skips per-packet \texttt{HKDF} and \texttt{AEAD-Open}, cutting forged-flood processing time from 39.62~$\mu$s down to 13.05~$\mu$s (3.03x cheaper CPU), but reflects 200 compact \texttt{Retry} packets (22,355~B extra egress, 0.0931x forged amplification). Running AEAD+HP verification first (\texttt{aead\_before\_retry}) drops all 200 forged probes silently (0.0000x forged amplification, 49.6\% lower total egress: 22,755~B vs.\ 45,110~B; 97.89\% below \texttt{unprotected\_open}) at the cost of 39.62~$\mu$s per forged packet. All four policies preserved 40/40 legitimate handshakes.
-
-\subsection{Multi-Client Isolated Socket Stress \& Jitter/Loss Sweeps}
-\texttt{IsolatedQuicTransportServer} drove $N \in \{1, 4, 8, 16\}$ concurrent benign clients (4 full AEAD+HP \texttt{Retry} handshakes each, plus \texttt{0-RTT} replay and roaming \texttt{PATH\_CHALLENGE} migration checks) alongside concurrent attacker workers transmitting undersized, forged-AEAD, and valid-key floods (32,194~B total for $N \ge 4$).
+\subsection{Stage 3 Key-Updating Token Rotation \& Compromise Audit}
+Table~\ref{tab:rotation} summarizes 10-epoch rotation sweeps across both AEAD suites, both key-update modes, and \texttt{grace\_epochs} $\in \{0, 1, 2\}$ (from \texttt{data/stage3\_results.json}). Across all 12 configurations, active tokens passed 10/10, replays were blocked 10/10, future-epoch forgeries ($E+1$) were blocked 9/9, evicted-epoch tokens ($E-g-1$) were blocked 100\%, and IP/RSCID/TTL mismatches were blocked 100\%.
 
 \begin{table}[htbp]
-\caption{Stage 2 Multi-Client Isolated Socket Stress (\texttt{aead\_before\_retry})}
+\caption{Stage 3 Stateless Retry Token Rotation Sweep (10 Epochs, Post-Warmup)}
 \begin{center}
 \resizebox{\columnwidth}{!}{%
-\begin{tabular}{llccccc}
+\begin{tabular}{llcccc}
 \toprule
-\textbf{Transport} & \textbf{Clients} & \textbf{HS OK} & \textbf{hs/s} & \textbf{P50 / P99 (ms)} & \textbf{Atk Amp.} & \textbf{AEAD Fail} \\
+\textbf{Suite / Mode} & \textbf{Grace} & \textbf{E$-$1 OK / Drop} & \textbf{Evict Blk} & \textbf{Iss / Ver ($\mu$s)} & \textbf{Rot ($\mu$s)} \\
 \midrule
-\texttt{loopback\_udp} & 1 & 4/4 & 126.9 & 1.01 / 1.19 & 0.0414x & 7/7 \\
-\texttt{loopback\_udp} & 4 & 16/16 & 331.6 & 2.33 / 8.90 & 0.0414x & 14/14 \\
-\texttt{loopback\_udp} & 8 & 32/32 & 524.5 & 2.85 / 16.61 & 0.0414x & 14/14 \\
-\texttt{loopback\_udp} & 16 & 64/64 & 675.4 & 8.32 / 20.38 & 0.0414x & 14/14 \\
+\texttt{aes256} / \texttt{hkdf} & $g=0$ & 0/0 (drop 9) & 9/9 & 4.51 / 12.54 & 10.08 \\
+\texttt{aes256} / \texttt{hkdf} & $g=1$ & 9/9 (drop 0) & 8/8 & 4.08 / 7.49 & 7.99 \\
+\texttt{aes256} / \texttt{hkdf} & $g=2$ & 9/9 (drop 0) & 7/7 & 5.86 / 8.34 & 8.47 \\
+\texttt{aes256} / \texttt{csprng} & $g=0$ & 0/0 (drop 9) & 9/9 & 4.12 / 8.21 & 5.09 \\
+\texttt{aes256} / \texttt{csprng} & $g=1$ & 9/9 (drop 0) & 8/8 & 3.99 / 7.08 & 4.47 \\
+\texttt{aes256} / \texttt{csprng} & $g=2$ & 9/9 (drop 0) & 7/7 & 4.59 / 7.83 & 4.96 \\
 \midrule
-\texttt{af\_unix\_dgram} & 1 & 4/4 & 130.9 & 1.05 / 1.15 & 0.0470x & 7/7 \\
-\texttt{af\_unix\_dgram} & 4 & 16/16 & 355.8 & 3.31 / 7.25 & 0.0470x & 14/14 \\
-\texttt{af\_unix\_dgram} & 8 & 32/32 & 506.6 & 5.24 / 9.02 & 0.0470x & 14/14 \\
-\texttt{af\_unix\_dgram} & 16 & 64/64 & 707.7 & 8.61 / 20.02 & 0.0470x & 14/14 \\
+\texttt{chacha20} / \texttt{hkdf} & $g=1$ & 9/9 (drop 0) & 8/8 & 5.79 / 10.93 & 9.57 \\
+\texttt{chacha20} / \texttt{csprng} & $g=1$ & 9/9 (drop 0) & 8/8 & 6.05 / 9.49 & 6.38 \\
 \bottomrule
 \end{tabular}
 }
-\label{tab:stress}
+\label{tab:rotation}
 \end{center}
 \end{table}
 
-Table~\ref{tab:stress} confirms 100.00\% handshake completion, 100\% \texttt{0-RTT} replay blocking, 100\% migration completion, and 100\% forged-AEAD rejection across both transports. At 16 concurrent clients, \texttt{af\_unix\_dgram} reached 707.7~hs/s (+4.8\% over \texttt{loopback\_udp}'s 675.4~hs/s). Notably, \texttt{af\_unix\_dgram} exhibited slightly higher attack amplification (0.0470x vs.\ 0.0414x, 126~B vs.\ 111~B per \texttt{Retry}) solely because the stateless token encrypts the peer's Unix socket path string ($\approx$24~B) rather than the 9-byte \texttt{127.0.0.2} IPv4 string.
+\textbf{Root-Cause Observations:} \texttt{csprng} rotation averaged 4.47--6.38~$\mu$s (roughly half of \texttt{hkdf\_ratchet}'s 7.99--10.50~$\mu$s because it avoids an \texttt{HKDF-Expand-Label} call), and blocked 25/25 epoch-2 token forgeries derived from a leaked epoch-1 secret $K_1$. Conversely, \texttt{hkdf\_ratchet} allowed 25/25 epoch-2 forgeries from $K_1$, quantifying the exact security price of KMS-free stateless fleet synchronization. On live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP sockets (16 clients whose server key rotated mid-flight between \texttt{Retry} and \texttt{Initial~\#2}), \texttt{grace=0} suffered 0/16 (0.00\%) first-try survival (16 evicted-epoch drops), whereas \texttt{grace=1} and \texttt{grace=2} both achieved 16/16 (100.00\%) survival via grace accepts. In the token-burn DoS audit, a corrupted AEAD \texttt{Initial~\#2} carrying a stolen valid Retry token was dropped silently (\texttt{INITIAL\_AEAD\_AUTH\_FAILED}) without burning the token; the victim's authentic \texttt{Initial~\#2} subsequently succeeded, and an immediate replay was blocked (\texttt{RETRY\_TOKEN\_REPLAYED}).
+
+\subsection{Stage 3 Amplification-Aware Prefix Rate Limiting}
+Fig.~\ref{fig:ratelimit} and Table~\ref{tab:ratelimit} evaluate distributed 4-prefix spoofed valid-key \texttt{Initial} floods (200--4,000 packets of 1,200~B) interleaved with 40 benign clients on clean \texttt{/24} prefixes. Without rate limiting, \texttt{retry\_no\_rl} egress climbed linearly from 22,964~B to 462,076~B (0.09627x). Enabling \texttt{AmplificationAwareRateLimiter} clamped attack egress flat at 9,164--9,180~B across every flood level (0.00191x at 1,000~pkts/prefix, a 50.3$\times$ egress reduction and 98.00\% drop ratio) while preserving 40/40 (100.00\%) benign handshakes. Escalating the prefix penalty to $4.0\times$ caused \texttt{retry\_plus\_amp\_rl} to reject excess packets before token sealing at 18.97--25.04~$\mu$s mean, whereas \texttt{aead\_plus\_amp\_rl} incurred 76.52--80.99~$\mu$s due to mandatory Gate~3 HKDF+AEAD verification.
 
 \begin{table}[htbp]
-\caption{Stage 2 Stochastic Jitter, Loss, Reorder \& Dup Sweep (8 Clients $\times$ 4 HS)}
+\caption{Stage 3 Rate Limiting: Distributed Floods, Shared-NAT \& Forged-AEAD}
 \begin{center}
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lccccc}
 \toprule
-\textbf{Profile} & \textbf{HS OK} & \textbf{P50 / P99 (ms)} & \textbf{PTO/HS} & \textbf{Drop/Reord/Dup} & \textbf{Srv 0-RTT (Acc/Blk)} \\
+\textbf{Scenario / Policy} & \textbf{Out (B)} & \textbf{Amp.} & \textbf{RL Drop} & \textbf{Benign} & \textbf{Mean ($\mu$s)} \\
 \midrule
-\texttt{clean} & 32/32 & 10.06 / 12.73 & 0.00 & 0 / 0 / 0 & 8 / 8 \\
-\texttt{mobile\_lte} & 32/32 & 7.34 / 59.02 & 0.09 & 6 / 10 / 0 & 8 / 7 \\
-\texttt{congested\_wifi} & 32/32 & 11.33 / 119.10 & 0.28 & 11 / 20 / 5 & 8 / 7 \\
-\texttt{severe\_lossy} & 32/32 & 29.21 / 125.67 & 0.62 & 24 / 36 / 12 & 8 / 8 \\
+Dist.\ 4k / \texttt{retry\_no\_rl} & 462,076 & 0.09627x & 0.00\% & 40/40 & 12.95 \\
+Dist.\ 4k / \texttt{retry\_plus\_amp\_rl} & 9,180 & 0.00191x & 98.00\% & 40/40 & 22.69 \\
+Dist.\ 4k / \texttt{aead\_plus\_amp\_rl} & 9,180 & 0.00191x & 98.00\% & 40/40 & 76.52 \\
+\midrule
+Shared \texttt{/24} / \texttt{no\_rate\_limit} & 22,984 & 0.09577x & 0 & 20/20 & -- \\
+Shared \texttt{/24} / \texttt{strict\_prefix\_24} & 1,028 & 0.00428x & 191 & 0/20 & -- \\
+Shared \texttt{/24} / \texttt{reserve\_prefix\_24\_2x} & 1,601 & 0.00667x & 185 & 1/20 & -- \\
+Shared \texttt{/24} / \texttt{per\_ip\_32} & 22,984 & 0.09577x & 0 & 20/20 & -- \\
+\midrule
+Forged 1k / \texttt{retry\_first\_no\_rl} & 112,460 & 0.09372x & 0 & -- & 12.67 \\
+Forged 1k / \texttt{retry\_first\_plus\_rl} & 4,023 & 0.00335x & 964 & -- & 19.40 \\
+Forged 1k / \texttt{aead\_first\_plus\_rl} & 0 & 0.00000x & 0 & -- & 74.89 \\
 \bottomrule
 \end{tabular}
 }
-\label{tab:jitter}
+\label{tab:ratelimit}
 \end{center}
 \end{table}
 
-Table~\ref{tab:jitter} and Fig.~\ref{fig:jitter} demonstrate that PTO-backed \texttt{Retry} handshakes achieved 32/32 (100.00\%) completion even under 12\% loss, 25\% reordering, and 5\% duplication (\texttt{severe\_lossy}: 24 drops, 36 reorders, 12 duplicates). Importantly, \texttt{server\_zero\_rtt\_accepted} remained strictly equal to 8 across every profile (zero double-accepts), while single lost replays in \texttt{mobile\_lte} and \texttt{congested\_wifi} explain why \texttt{server\_zero\_rtt\_replays\_blocked} measured 7 rather than 8. Under \texttt{clean}, the two-thread impairment relay added $\approx$9~ms of scheduling overhead compared to direct loopback (1.01~ms P50 in Table~\ref{tab:stress}).
+\textbf{Shared-NAT Collateral Finding:} Table~\ref{tab:ratelimit} honestly exposes the fundamental limit of source-prefix throttling. When spoofed attackers and 20 benign clients share the exact same \texttt{198.51.100.0/24} prefix, \texttt{strict\_prefix\_24} suppresses flood egress to 1,028~B (0.00428x) but locks out 20/20 benign clients (0.0\% completion). Adding a $2\times$ validated-prefix packet reserve (\texttt{reserve\_prefix\_24\_2x}) rescues only 1/20 (5.0\%) because the byte-egress bucket still clamps the abusive \texttt{/24}. Switching to \texttt{per\_ip\_32} keeps 20/20 benign clients alive, but fails to throttle rotating spoofed IPs (22,984~B). On live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP sockets (distinct attacker/benign peers, 200-pkt flood), the limiter dropped 180 flood packets, emitted at most 15 Retry replies (0.00694x upper bound), and preserved 16/16 (100.00\%) legitimate handshakes. Under 1,000 forged-AEAD packets across two \texttt{/24} prefixes, \texttt{retry\_first\_plus\_rl} cut Retry reflection by 96.4\% (112,460~B to 4,023~B, 0.00335x) at 19.40~$\mu$s mean, bridging the gap toward \texttt{aead\_first\_plus\_rl}'s 0~B egress at 3.86$\times$ lower CPU cost.
 
-\section{Limitations \& Next Steps}
-These measurements capture CPython userspace scheduling under a shared \texttt{RLock} on 4~vCPUs rather than kernel-bypass XDP/DPDK or C/Rust production stacks. Stage~2 executes the \texttt{Retry} and \texttt{Initial} flights end-to-end but does not yet implement TLS~1.3 \texttt{Certificate}/\texttt{Finished} key schedules or key-updating stateless token rotation under adaptive rate limiting. Subsequent stages will add key-updating token rotation, amplification-aware prefix rate limiting, 20-trial Student-$t$ confidence intervals, thread-contention scaling, and an 8-invariant property-based audit.
+\subsection{Stage 3 Loss, Reordering \& Duplication Recovery Sweeps}
+Fig.~\ref{fig:loss_recovery} reveals an instructive protocol interaction when enabling Retry-token replay caching over lossy UDP paths (8 clients $\times$ 4 handshakes through \texttt{NetworkImpairmentProxy}, 10\% reorder, 2\% dup, max 6 PTO retries). Under \texttt{strict\_single\_use}, whenever a server's \texttt{Initial} ACK flight is lost or delayed past the client's 80~ms PTO, the client retransmits \texttt{Initial~\#2} carrying the same Retry token $T$. Because $T$ was already recorded, the server drops the retransmission as \texttt{RETRY\_TOKEN\_REPLAYED}: 11 blocks at 10\% loss (93.75\% completion), 17 blocks at 15\% loss (84.38\%), and 20 blocks at 25\% loss (78.12\%, reducing unique \texttt{0-RTT} checks to 6/8). Switching to \texttt{tuple\_idempotent} eliminates every false PTO block (0 blocks across all six loss levels) and achieves 100.00\% completion from 0\% through 20\% loss and 96.88\% (31/32) at 25\% loss, with P50 rising from 13.05~ms (0\% loss) to 90.29~ms (25\% loss) and P99 reaching 492.30~ms at 15\% loss due to stacked 80~ms PTO timers.
+
+Fig.~\ref{fig:jitter} evaluates \texttt{tuple\_idempotent} under escalating reordering and duplication (0/0 up to 50\% reorder / 20\% dup, 4\% baseline loss). All five regimes completed 32/32 (100.00\%) handshakes with zero Retry replay false drops and strictly 8/8 unique server \texttt{0-RTT} accepts (90 reordered and 39 duplicated packets at 50/20; P50 17.00~ms, P99 98.62~ms).
+
+\section{Discussion, Deployment, Limitations \& Threats to Validity}
+\textbf{Deployment Guidance:} Operators running stateless anycast fleets with periodic secret resynchronization should adopt \texttt{csprng} rotation with \texttt{grace\_epochs=1}; operators constrained to zero-RPC startup coordination may use \texttt{hkdf\_ratchet} while treating single-node key compromise as invalidating the entire epoch chain. Deployments facing large forged-AEAD floods can choose \texttt{retry\_first\_plus\_rl} (0.00335x egress, 19.40~$\mu$s) to protect server CPU, reserving \texttt{aead\_before\_retry} (0.00000x egress, 74.89~$\mu$s) for bandwidth-constrained edges. Finally, Retry anti-replay caches should prefer \texttt{tuple\_idempotent} over \texttt{strict\_single\_use} to avoid turning moderate packet loss into self-inflicted handshake failure.
+
+\textbf{Limitations \& Threats to Validity:}
+\begin{enumerate}
+    \item \textbf{Single-Run Dispersion:} Stage~2 and Stage~3 timings reflect single-run point estimates on 4~shared cloud vCPUs (visible in occasional scheduling spikes such as \texttt{loss\_15pct} P99 492.30~ms or \texttt{reord\_00\_dup\_00} P99 86.30~ms). Stage~4 will add 20-trial Student-$t$ 95\% confidence intervals, IQR/CV dispersion, and multi-thread \texttt{RLock} contention scaling.
+    \item \textbf{Userspace Simulation Scope:} Measurements use isolated \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP and \texttt{AF\_UNIX} sockets plus userspace impairment relaying rather than WAN RTT distributions, real middlebox NAT rebindings, or kernel-bypass XDP/DPDK packet rings.
+    \item \textbf{Partial TLS~1.3 State Machine:} While RFC~9001 \texttt{Initial}, \texttt{Retry}, and Short Header AEAD/HP match Appendix~A.1--A.5 byte-for-byte, the server flight models a padded \texttt{Initial} response without full X.509 certificate chains, \texttt{NEW\_TOKEN} issuance, or TLS~1.3 \texttt{Handshake} key updates.
+    \item \textbf{Memory Zeroization in CPython:} Evicted token keys stored inside mutable \texttt{bytearray} slots are overwritten with zeros, but transient immutable \texttt{bytes} copies passed into \texttt{cryptography} bindings remain subject to CPython garbage collection rather than \texttt{mlock}/\texttt{explicit\_bzero}.
+    \item \textbf{Shared-NAT Evasion:} As quantified in Table~\ref{tab:ratelimit}, prefix-based rate limiting inherently trades amplification suppression against collateral blocking whenever attackers spoof inside a victim's own \texttt{/24} subnet.
+\end{enumerate}
 
 \section{Conclusion}
-Pairing RFC~9000 \texttt{1,200}-byte \texttt{Initial} floors, strict \texttt{3x} anti-amplification accounting, full RFC~9001 AEAD and header protection (verified against Appendix~A.1--A.5), stateless \texttt{Retry} tokens, a fail-closed \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE} migration checks compresses mixed-flood amplification to 0.0467x (\texttt{aead\_before\_retry}) or 0.0926x (\texttt{retry\_before\_initial\_aead}), defeats 100\% of forged AEAD probes, \texttt{0-RTT} replays, and off-path migration hijacks, and sustains 100.00\% handshake completion across isolated \texttt{127.0.0.1} UDP, \texttt{AF\_UNIX}, and lossy/reordering impairment proxies.
+\textbf{QUIC-Retry-Amplification-Shield} integrates RFC~9000 wire framing, verified RFC~9001 AEAD and header protection, key-updating stateless Retry tokens, amplification-aware prefix rate limiting, a fail-closed \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE} migration guards. Across executed benchmarks, layered enforcement cuts mixed-flood amplification from 5.760x (72.00x undersized) to 0.0467x (\texttt{aead\_before\_retry}) and clamps distributed 4,000-packet valid-key floods to 0.00191x (98.00\% dropped, 40/40 benign preserved) and forged-AEAD floods to 0.00335x (\texttt{retry\_first\_plus\_rl}) or 0.00000x (\texttt{aead\_first\_plus\_rl}). \texttt{csprng} rotation with \texttt{grace\_epochs=1} eliminates mid-flight rotation drops (0/16 to 16/16) while blocking post-compromise epoch forgery (0/25), post-AEAD commit defeats token-burn DoS, and \texttt{tuple\_idempotent} tracking restores 96.88\%--100.00\% handshake completion across 0\%--25\% loss and 50\% reordering / 20\% duplication. Stage~4 will complete 20-trial quantile dispersion, multi-thread contention scaling, and an automated 8-invariant property-based security audit prior to v1.0.0 release.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

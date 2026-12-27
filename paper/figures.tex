@@ -1,42 +1,46 @@
-% Vector TikZ/PGFPlots figures driven directly by data/stage2_results.json
+% Vector TikZ/PGFPlots figures driven directly by data/stage2_results.json and data/stage3_results.json
 
 \begin{figure*}[t]
 \centering
 \resizebox{\textwidth}{!}{%
 \begin{tikzpicture}[
-    node distance=0.55cm and 0.35cm,
-    box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.05cm, text width=2.75cm, fill=blue!6},
-    gate/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.05cm, text width=2.85cm, fill=green!7},
-    drop/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.58cm, text width=2.55cm, fill=red!8},
+    node distance=0.52cm and 0.30cm,
+    box/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.1cm, text width=2.40cm, fill=gray!10},
+    gate/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=1.1cm, text width=2.55cm, fill=green!7},
+    drop/.style={draw, rounded corners=2pt, align=center, font=\scriptsize, minimum height=0.62cm, text width=2.42cm, fill=red!8},
     arr/.style={->, >=stealth, thick}
 ]
-\node[box, fill=gray!10] (in) {Incoming Datagram\\\texttt{127.0.0.1} / \texttt{AF\_UNIX}};
+\node[box] (in) {UDP Datagram\\\texttt{127.0.0.1} / \texttt{AF\_UNIX}\\(RFC~5737 test nets)};
 \node[gate, right=of in] (g1) {Gate 1: Floor\\$\ge 1{,}200$\,B \texttt{Initial}\\(RFC~9000 \S14.1)};
-\node[gate, right=of g1] (g2) {Gate 2: HP + AEAD\\Unmask \& Open\\(RFC~9001 \S5.4)};
-\node[gate, right=of g2] (g3) {Gate 3: Retry\\AEAD Token + 3x\\(RFC~9000 \S8.1)};
-\node[gate, right=of g3] (g4) {Gate 4: \texttt{0-RTT}\\Strike Register\\(\texttt{BLAKE2b})};
-\node[gate, right=of g4] (g5) {Gate 5: Path\\\texttt{PATH\_CHALLENGE}\\(RFC~9000 \S8.2)};
+\node[gate, right=of g1] (g2) {Gate 2: Token Check\\Epoch Ring + Grace\\(No Replay Burn)};
+\node[gate, right=of g2] (g3) {Gate 3: HP + AEAD\\Unmask \& Open\\(RFC~9001 \S5.4)};
+\node[gate, right=of g3] (g4) {Gate 4: RL + 3x\\Prefix Egress Cap\\+ Commit Replay};
+\node[gate, right=of g4] (g5) {Gate 5: \texttt{0-RTT}\\Strike Register\\(\texttt{BLAKE2b})};
+\node[gate, right=of g5] (g6) {Gate 6: Path\\\texttt{PATH\_CHALLENGE}\\(RFC~9000 \S8.2)};
 
 \node[drop, below=0.55cm of g1] (d1) {Silent Drop\\(\texttt{0.00x} egress)};
-\node[drop, below=0.55cm of g2] (d2) {Silent Drop\\(\texttt{AEAD\_FAILED})};
-\node[drop, below=0.55cm of g3] (d3) {Compact \texttt{Retry}\\($\approx 111$--$126$\,B)};
-\node[drop, below=0.55cm of g4] (d4) {Fail-Closed Drop\\(Replay / Full)};
-\node[drop, below=0.55cm of g5] (d5) {Hold Old Path\\(No Hijack)};
+\node[drop, below=0.55cm of g2] (d2) {Silent Drop\\(Evict / IP / TTL)};
+\node[drop, below=0.55cm of g3] (d3) {Silent Drop\\(\texttt{AEAD\_FAILED})};
+\node[drop, below=0.55cm of g4] (d4) {Rate Drop / Compact\\\texttt{Retry} ($111$--$126$\,B)};
+\node[drop, below=0.55cm of g5] (d5) {Fail-Closed Drop\\(Replay / Full)};
+\node[drop, below=0.55cm of g6] (d6) {Hold Old Path\\(No Hijack)};
 
 \draw[arr] (in) -- (g1);
 \draw[arr] (g1) -- (g2);
 \draw[arr] (g2) -- (g3);
 \draw[arr] (g3) -- (g4);
 \draw[arr] (g4) -- (g5);
+\draw[arr] (g5) -- (g6);
 
 \draw[arr, red!70!black] (g1) -- (d1);
 \draw[arr, red!70!black] (g2) -- (d2);
-\draw[arr, orange!80!black] (g3) -- (d3);
-\draw[arr, red!70!black] (g4) -- (d4);
+\draw[arr, red!70!black] (g3) -- (d3);
+\draw[arr, orange!80!black] (g4) -- (d4);
 \draw[arr, red!70!black] (g5) -- (d5);
+\draw[arr, red!70!black] (g6) -- (d6);
 \end{tikzpicture}%
 }
-\caption{Ordered defense pipeline in \texttt{QuicDefenseEndpoint} when \texttt{verify\_initial\_aead\_before\_retry} is enabled. In the alternative \texttt{retry\_before\_initial\_aead} fast path, empty-token \texttt{Initial} packets bypass Gate~2 prior to emitting a compact \texttt{Retry} packet, trading a $0.0931\times$ forged-flood reflection bound for a $3.03\times$ reduction in per-datagram drop latency.}
+\caption{Ordered six-gate defense pipeline in \texttt{QuicDefenseEndpoint} under \texttt{aead\_before\_retry} with Stage~3 key-updating token rotation and amplification-aware prefix rate limiting. Present Retry tokens undergo read-only pre-AEAD verification at Gate~2 and atomic replay commit at Gate~4 only after Gate~3 succeeds, preventing pre-AEAD token-burn denial of service.}
 \label{fig:pipeline}
 \end{figure*}
 
@@ -47,7 +51,7 @@
     ybar,
     bar width=9pt,
     width=\columnwidth,
-    height=5.2cm,
+    height=5.0cm,
     ylabel={Amplification Factor ($\times$)},
     symbolic x coords={Open, 3x-Only, Retry-First, AEAD-First},
     xtick=data,
@@ -68,7 +72,7 @@
 \legend{Total Flood, Valid-Key 1200B, Forged AEAD 1200B}
 \end{axis}
 \end{tikzpicture}
-\caption{Amplification factor by attack class across four defense orderings (data from \texttt{data/stage2\_results.json}, 100 undersized + 200 valid-key + 200 forged-AEAD probes). Undersized 50\,B probes produced $50.70\times$ on \texttt{Open} (off-scale) and $0.00\times$ on the other three profiles. \texttt{AEAD-First} eliminates the $0.0931\times$ forged-AEAD Retry reflection completely.}
+\caption{Amplification factor by attack class across four defense orderings (data from \texttt{data/stage2\_results.json}, 100 undersized + 200 valid-key + 200 forged-AEAD probes). Undersized 50\,B probes produced $50.70\times$ on \texttt{Open} (off-scale) and $0.00\times$ on the other three profiles. \texttt{AEAD-First} eliminates the $0.0931\times$ forged-AEAD Retry reflection.}
 \label{fig:ablation}
 \end{figure}
 
@@ -78,32 +82,99 @@
 \begin{axis}[
     width=\columnwidth,
     height=5.0cm,
-    xlabel={Impairment Profile},
+    xlabel={Flood Packets per Attacker \texttt{/24} Prefix (4 Prefixes)},
+    ylabel={Total Attack Egress (KiB)},
+    xtick={50,200,500,1000},
+    xticklabel style={font=\scriptsize},
+    yticklabel style={font=\scriptsize},
+    xlabel style={font=\footnotesize},
+    ylabel style={font=\footnotesize},
+    ymin=0,
+    ymax=510,
+    legend style={at={(0.03,0.97)}, anchor=north west, font=\scriptsize},
+    grid=major,
+    grid style={dotted, gray!50}
+]
+\addplot[thick, mark=square*, red!75!black] coordinates {
+    (50,22.43) (200,90.20) (500,225.61) (1000,451.25)
+};
+\addplot[thick, mark=*, blue!75!black] coordinates {
+    (50,8.95) (200,8.96) (500,8.96) (1000,8.96)
+};
+\addplot[thick, dashed, mark=triangle*, green!55!black] coordinates {
+    (50,8.95) (200,8.96) (500,8.96) (1000,8.96)
+};
+\legend{\texttt{retry\_no\_rl} (0.096x), \texttt{retry\_plus\_amp\_rl} (0.0019x), \texttt{aead\_plus\_amp\_rl} (0.0019x)}
+\end{axis}
+\end{tikzpicture}
+\caption{Attack egress scaling under a distributed 4-prefix spoofed valid-key \texttt{Initial} flood (\texttt{data/stage3\_results.json}). Without prefix rate limiting, Retry egress scales linearly to 462,076\,B (451.25\,KiB). Amplification-aware rate limiting clamps egress flat at $\le$9,180\,B (8.96\,KiB, 98.0\% drop at 1,000\,pkts/prefix) while preserving 40/40 benign handshakes.}
+\label{fig:ratelimit}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\columnwidth,
+    height=5.0cm,
+    xlabel={Proxy Packet Loss Rate (\%)},
+    ylabel={Handshake Completion (\%)},
+    xtick={0,5,10,15,20,25},
+    xticklabel style={font=\scriptsize},
+    yticklabel style={font=\scriptsize},
+    xlabel style={font=\footnotesize},
+    ylabel style={font=\footnotesize},
+    ymin=70,
+    ymax=104,
+    legend style={at={(0.03,0.05)}, anchor=south west, font=\scriptsize},
+    grid=major,
+    grid style={dotted, gray!50}
+]
+\addplot[thick, mark=square*, red!75!black] coordinates {
+    (0,100.00) (5,100.00) (10,93.75) (15,84.38) (20,100.00) (25,78.12)
+};
+\addplot[thick, mark=*, blue!75!black] coordinates {
+    (0,100.00) (5,100.00) (10,100.00) (15,100.00) (20,100.00) (25,96.88)
+};
+\legend{\texttt{strict\_single\_use} Retry, \texttt{tuple\_idempotent} Retry}
+\end{axis}
+\end{tikzpicture}
+\caption{Live \texttt{127.0.0.1} UDP handshake completion across 0\%--25\% packet loss (10\% reordering, 2\% duplication, 8 clients $\times$ 4 handshakes, \texttt{data/stage3\_results.json}). Naive single-use Retry caching dropped legitimate PTO retransmissions (up to 20 blocks at 25\% loss), whereas \texttt{tuple\_idempotent} recorded zero false blocks and sustained 96.88\%--100.00\% completion.}
+\label{fig:loss_recovery}
+\end{figure}
+
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+    width=\columnwidth,
+    height=5.0cm,
+    xlabel={Reordering / Duplication Profile (\%)},
     ylabel={Handshake Latency (ms)},
-    symbolic x coords={clean, mobile\_lte, congested\_wifi, severe\_lossy},
+    symbolic x coords={0/0, 10/5, 25/10, 40/15, 50/20},
     xtick=data,
     xticklabel style={font=\scriptsize},
     yticklabel style={font=\scriptsize},
     xlabel style={font=\footnotesize},
     ylabel style={font=\footnotesize},
     ymin=0,
-    ymax=145,
+    ymax=128,
     legend style={at={(0.03,0.97)}, anchor=north west, font=\scriptsize},
     grid=major,
     grid style={dotted, gray!50}
 ]
 \addplot[thick, mark=square*, blue!75!black] coordinates {
-    (clean,10.06) (mobile\_lte,7.34) (congested\_wifi,11.33) (severe\_lossy,29.21)
+    (0/0,13.02) (10/5,10.33) (25/10,14.81) (40/15,14.04) (50/20,17.00)
 };
 \addplot[thick, mark=triangle*, orange!80!black] coordinates {
-    (clean,12.69) (mobile\_lte,58.93) (congested\_wifi,114.96) (severe\_lossy,119.84)
+    (0/0,19.14) (10/5,89.47) (25/10,85.76) (40/15,26.36) (50/20,93.75)
 };
 \addplot[thick, mark=*, red!75!black] coordinates {
-    (clean,12.73) (mobile\_lte,59.02) (congested\_wifi,119.10) (severe\_lossy,125.67)
+    (0/0,86.30) (10/5,92.06) (25/10,93.71) (40/15,110.76) (50/20,98.62)
 };
 \legend{P50, P95, P99}
 \end{axis}
 \end{tikzpicture}
-\caption{Full RFC~9001 AEAD+HP \texttt{Retry} handshake latency quantiles across live \texttt{127.0.0.1} UDP impairment proxies (8 clients $\times$ 4 handshakes, 100.0\% completion on all four profiles). Mean PTO retries per handshake rose from 0.00 (\texttt{clean}) to 0.625 (\texttt{severe\_lossy}).}
+\caption{Full RFC~9001 AEAD+HP \texttt{Retry} handshake latency quantiles under escalating reordering and duplication with 4\% baseline loss and \texttt{tuple\_idempotent} caching (\texttt{data/stage3\_results.json}, 32/32 handshakes completed and strictly 8/8 unique \texttt{0-RTT} accepts across every profile).}
 \label{fig:jitter}
 \end{figure}

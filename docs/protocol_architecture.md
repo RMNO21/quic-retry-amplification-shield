@@ -1,28 +1,39 @@
 # QUIC-Retry-Amplification-Shield Protocol & Defense Architecture
 
-## Threat Model: Spoofed-IP Amplification, Forged Initials, 0-RTT Replay, and Path Hijacking
-QUIC (RFC 9000) eliminates the TCP 3-way handshake by transporting TLS 1.3 (RFC 9001) inside UDP datagrams. Because UDP lacks a built-in source-IP return-routability check prior to application payload processing, unauthenticated `Initial` packets expose servers to four distinct off-path and reflection vectors:
-1. **Asymmetric Initial Reflection Amplification**: An off-path attacker spoofs the victim IP on small `Initial` datagrams (or RFC-minimum 1,200-byte padded `Initial` datagrams) to trigger multi-kilobyte server TLS `ServerHello` / `Certificate` flights (`3.0x` to `72.0x`).
-2. **Forged AEAD/Header-Protection Initial Probes**: An attacker sends 1,200-byte `Initial` frames with valid header prefixes but corrupted AEAD tags, mutated ciphertext, flipped header-protection bits, random bodies, or `Length` fields too short for the 16-byte header-protection sample.
-3. **0-RTT Early-Data Replay**: Replaying captured TLS 1.3 `0-RTT` packets (or exploiting network duplication) duplicates state-changing requests unless single-use ticket tracking is enforced.
-4. **Off-Path Connection-ID Migration Spoofing**: Spoofing the source IP of a `1-RTT` Short Header packet carrying an active Destination Connection ID (`DCID`) attempts to redirect server traffic toward a victim or hijack the connection path without proving reachability.
+## Threat Model: Spoofed-IP Amplification, Forged Initials, Token Lifecycle, 0-RTT Replay & Path Hijacking
+QUIC (RFC 9000) transports TLS 1.3 (RFC 9001) directly over UDP. Without return-routability checks prior to handshake processing, servers face six threat classes:
+1. **Asymmetric Initial Reflection Amplification**: Spoofed undersized (`50` B) or RFC-floor (`1,200` B) `Initial` datagrams eliciting multi-kilobyte server flights (`3.0x`-`72.0x`).
+2. **Forged AEAD/HP Initial Probes**: 1,200-byte `Initial` packets carrying corrupted AEAD tags, mutated ciphertext, flipped header-protection bits, random bodies, or `Length` fields below the 16-byte HP sample minimum.
+3. **Distributed Valid-Key Retry Exhaustion**: High-rate valid-key `Initial` floods across spoofed `/24` prefixes exhausting compact `Retry` egress and HKDF/AEAD CPU budgets.
+4. **Retry Token Forgery, Replay & Token-Burn DoS**: Cross-IP/port/PN token replay, epoch-key compromise predicting future epochs, or copying a stolen valid token into a corrupted `Initial` ciphertext to burn it before authentication.
+5. **0-RTT Early-Data Replay**: Replaying captured TLS 1.3 `0-RTT` payloads across peers or network duplicates.
+6. **Off-Path Connection-ID Migration Spoofing**: Spoofing source addresses on `1-RTT` packets carrying an active `DCID` with guessed `PATH_RESPONSE` frames.
 
 ## Wire Framing & Full RFC 9001 Protection (`quic_codec.py`, `packet_protection.py`)
-1. **RFC 9000 Variable-Length Integers & Header Codec**: `QuicWireCodec` encodes and decodes RFC 9000 Section 16 `1/2/4/8`-byte `varint` fields, Long Header packets (`Initial`, `0-RTT`, `Handshake`, `Retry`), Short Header `1-RTT` packets, and `PATH_CHALLENGE` (`0x1A`) / `PATH_RESPONSE` (`0x1B`) frames.
-2. **RFC 9001 Section 5.2 Initial Key Derivation**: `derive_initial_secrets_v1` and `derive_initial_keys_v1` derive `client in` and `server in` secrets, `quic key`, `quic iv`, and `quic hp` via `HKDF-Extract` (using `INITIAL_SALT_V1`) and `HKDF-Expand-Label` (`tls13 ` prefix), verified byte-for-byte against RFC 9001 Appendix A.1.
-3. **RFC 9001 Section 5.3/5.4 Packet & Header Protection**: `QuicPacketProtection` seals/opens AEAD payloads and applies/removes 5-byte header-protection masks (`AES-ECB` for `aes128_gcm` / `aes256_gcm`; raw `ChaCha20` with `sample[0..3]` LE counter and `sample[4..15]` nonce for `chacha20_poly1305`). Packet number truncation and reconstruction implement RFC 9000 Appendix A.2/A.3. Reserved bits (`0x0C` Long, `0x18` Short) are verified zero after unmasking. Verified byte-for-byte against RFC 9001 Appendix A.2 (Client Initial), A.3 (Server Initial), A.4 (Retry), and A.5 (ChaCha20-Poly1305 Short Header). Post-`Retry` `Initial` exchanges re-key both client and server secrets under the newly assigned `RSCID`.
-4. **RFC 9001 Section 5.8 Retry Integrity Tag**: `compute_retry_integrity_tag` and `verify_retry_integrity_tag` compute and verify the 16-byte `AES-128-GCM` Retry Integrity Tag over the RFC 9001 Retry Pseudo-Packet (`ODCID_Len || ODCID || Retry_Without_Tag`).
+- `QuicWireCodec`: Zero-dependency RFC 9000 Section 16 `1/2/4/8`-byte `varint` codec, Long/Short Headers, `PATH_CHALLENGE` (`0x1A`) / `PATH_RESPONSE` (`0x1B`) frames, RFC 9001 Section 5.2 `HKDF-Expand-Label` Initial key derivation, and RFC 9001 Section 5.8 `AES-128-GCM` Retry Integrity Tags.
+- `QuicPacketProtection`: Full RFC 9001 Sections 5.1-5.4 AEAD sealing and header protection (`AES-ECB` / raw `ChaCha20`), RFC 9000 Appendix A.2/A.3 packet-number reconstruction, reserved-bit validation, pre-encryption 1,200 B padding, and post-`Retry` `RSCID` re-keying (verified byte-for-byte against RFC 9001 Appendix A.1-A.5).
 
-## Stateful Defense Pipeline (`retry_shield.py`)
-`QuicDefenseEndpoint` processes incoming datagrams under `RLock` synchronization through ordered gates:
-1. **Fixed-Bit & Initial 1,200-Byte Minimum (RFC 9000 Sec. 14.1)**: Rejects frames lacking Fixed Bit `0x40` and silently drops `Initial` datagrams smaller than `1,200` bytes (`INITIAL_UNDERSIZED_DROP`).
-2. **Initial Header Bounds & AEAD/HP Verification** (when `enforce_initial_aead_protection=True`): `parse_initial_header_bounds` verifies `Length` bounds before sampling (rejecting `< 20` B HP samples with `INITIAL_HP_SAMPLE_SHORT` and cleanly slicing coalesced datagrams). Setting `verify_initial_aead_before_retry=True` (`aead_before_retry`) verifies AEAD+HP before issuing `Retry` (`0.0000x` forged-AEAD amplification), whereas `False` (`retry_before_initial_aead`) emits a compact `Retry` immediately on empty-token `Initial` packets to cut per-drop CPU cost by `~3x`. Present tokens are always validated before AEAD decryption.
-3. **RFC 9000 Sec. 8.1 `3x` Anti-Amplification Ledger (`AntiAmplificationLedger`)**: Tracks `(bytes_received, bytes_sent, validated)` per `(peer, port)` and blocks outbound responses whenever `bytes_sent + planned > 3 * bytes_received` prior to address validation.
-4. **Stateless AEAD Retry Token Engine (`StatelessRetryTokenEngine`)**: Issues compact `Retry` packets (`~111` B on IPv4 UDP, `~126` B on short `AF_UNIX` paths) carrying an `AES-256-GCM` or `ChaCha20-Poly1305` encrypted token binding `(epoch, issued_at_us, client_ip, original_dcid, retry_scid)`. Dual-secret epoch rotation (`rotate_secret`) retains `_prev_secret` for zero-downtime `E-1` grace while rejecting cross-IP, wrong-`RSCID`, expired, and `E-2` tokens silently.
-5. **Bounded 0-RTT Strike Register (`ZeroRttStrikeRegister`)**: Records `16`-byte `BLAKE2b` digests of accepted `0-RTT` tickets inside a bounded, epoch-pruned `OrderedDict`, dropping replays (`ZERO_RTT_REPLAY_DETECTED`) and failing closed on saturation (`ZERO_RTT_REGISTER_SATURATED`).
-6. **Authenticated Connection Migration (`ConnectionMigrationGuard`)**: On any `1-RTT` source address change for an active `DCID`, holds the existing validated path and emits a `64`-bit CSPRNG `PATH_CHALLENGE` (`0x1A`) bounded by the `3x` candidate-path budget until a matching `PATH_RESPONSE` (`0x1B`) arrives (`secrets.compare_digest`).
+## Key-Updating Stateless Retry Tokens & Amplification-Aware Rate Limiting (`stage3_controls.py`)
+- **`KeyUpdatingRetryTokenEngine`**:
+  - Seals `(epoch, issued_at_us, client_ip, original_dcid, retry_scid)` using `AES-256-GCM` or `ChaCha20-Poly1305` with AAD `"QUIC_RETRY_TOKEN_V1" || epoch` (exact Retry wire length: `70 + |ip| + |ODCID| + |SCID| + 2*|RSCID|`).
+  - Supports manual, time-based (`token_rotation_interval_s`), and volume-based (`token_max_issues_per_epoch`) rotation across a bounded `1 + grace_epochs` ring. Evicted `bytearray` key buffers are overwritten with zeros prior to removal (note: transient immutable `bytes` copies passed to `cryptography` remain governed by CPython GC).
+  - Key-update schedules:
+    - `hkdf_ratchet`: `K_{E+1} = HKDF-Expand-Label(K_E, "quic retry key", E+1, 32)` for zero-RPC anycast fleet synchronization (single-epoch compromise exposes future epochs).
+    - `csprng`: fresh `os.urandom(32)` per epoch, blocking forward key prediction after single-epoch compromise (`0/25` forged epoch-2 accepts).
+  - Optional `BLAKE2b` Retry token anti-replay cache supporting `strict_single_use` and `tuple_idempotent` (`(ip, port, RSCID, PN)` binding so legitimate PTO retransmissions under loss are not falsely dropped).
+- **`AmplificationAwareRateLimiter`**:
+  - Aggregates IPv4 `/24`, IPv6 `/48`, and `unix:<dir>` namespaces inside a bounded LRU table (`max_tracked_prefixes`).
+  - Enforces a global Retry packet bucket (refunded on prefix drops), a per-prefix packet bucket (with optional validated-prefix reserve headroom), and a per-prefix egress byte bucket weighted by a `1.0x`-`4.0x` abuse penalty scaled by AEAD failure ratios and Retry-to-validation conversion.
+  - Evaluated prior to `os.urandom` and AEAD token sealing inside `_issue_retry_response` to avoid spending cryptographic cycles on throttled flood packets.
 
-## Isolated Multi-Client Stress & Impairment Harness (`quic_adversary.py`, `multi_client_harness.py`)
-- `assert_isolated_loopback` restricts all live UDP bindings (`IsolatedLoopbackQuicServer`, `IsolatedQuicTransportServer`, `NetworkImpairmentProxy`) to `127.0.0.0/8` or `::1`.
-- `AF_UNIX` `SOCK_DGRAM` mode creates short private mode-`0700` directories under `/tmp/qr_*` (ensuring peer socket paths stay well under the 64-byte token metadata bound) and removes them deterministically on exit.
-- `NetworkImpairmentProxy` provides seeded Gaussian jitter, random loss, packet reordering, and duplication between isolated clients and the server while leaving host interfaces, gateways, and `/etc/resolv.conf` untouched.
+## Ordered Six-Gate Defense Pipeline (`retry_shield.py`)
+1. **Gate 1 (1,200-Byte Initial Floor, RFC 9000 Sec. 14.1)**: Drops undersized `Initial` datagrams silently (`0.00x`).
+2. **Gate 2 (Read-Only Token Pre-Check)**: When a Retry token is present, validates epoch ring (active or grace), AEAD tag, IP, `RSCID`, and TTL with `consume_replay=False` before AEAD decryption so forged tokens skip HKDF/AEAD and stolen tokens cannot be burned by tampered ciphertexts.
+3. **Gate 3 (HP + AEAD Verification, RFC 9001 Sec. 5.4)**: Validates `Length` bounds (`>= 20` B sample), removes header protection, enforces zero reserved bits, and verifies AEAD tag. Failures increment `rate_limiter.record_aead_failure`. Toggleable with `verify_initial_aead_before_retry`.
+4. **Gate 4 (Rate Limiter, 3x Ledger & Post-AEAD Replay Commit)**: Empty-token `Initial` packets pass `AmplificationAwareRateLimiter` and `AntiAmplificationLedger` before minting a compact `Retry` (`111` B IPv4, `126` B short `AF_UNIX`). Valid token handshakes commit the replay digest atomically with `peer_tuple` only after Gate 3 succeeds.
+5. **Gate 5 (Fail-Closed 0-RTT Strike Register)**: Records 16-byte `BLAKE2b` digests in a bounded, epoch-pruned `OrderedDict`, rejecting replays and failing closed on saturation.
+6. **Gate 6 (Path-Challenge Migration Guard, RFC 9000 Sec. 8.2)**: Holds existing validated paths until a matching `PATH_RESPONSE` answers a 64-bit CSPRNG `PATH_CHALLENGE` under `secrets.compare_digest`.
+
+## Isolated Harnesses (`quic_adversary.py`, `multi_client_harness.py`, `stage3_evaluators.py`)
+- `assert_isolated_loopback` restricts UDP binds to `127.0.0.0/8` or `::1`; `AF_UNIX` uses private mode-`0700` `/tmp/qr_*` directories cleaned up on shutdown. Default host interfaces and `/etc/resolv.conf` are never modified.
+- `TokenRotationSweepEvaluator`, `RateLimitingEvaluationHarness`, and `LossReorderRecoverySweepEvaluator` produce deterministic raw JSON telemetry under `data/stage3_results.json`.

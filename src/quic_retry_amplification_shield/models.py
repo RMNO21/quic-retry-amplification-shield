@@ -28,6 +28,7 @@ class DefenseAction(str, Enum):
     ACCEPT_MIGRATION = "accept_migration"
     DROP_SILENT = "drop_silent"
     DROP_AMP_BUDGET = "drop_amp_budget"
+    DROP_RATE_LIMIT = "drop_rate_limit"
 
 
 @dataclass(frozen=True)
@@ -55,6 +56,28 @@ class RetryTokenMetadata:
     client_ip: str
     original_dcid: bytes
     retry_scid: bytes
+
+
+@dataclass(frozen=True)
+class EpochRotationEvent:
+    """Audit record emitted when the stateless Retry token key rotates."""
+
+    old_epoch: int
+    new_epoch: int
+    trigger: str
+    timestamp_us: int
+    key_update_mode: str
+
+
+@dataclass(frozen=True)
+class RateLimitDecision:
+    """Decision returned by AmplificationAwareRateLimiter prior to Retry issuance."""
+
+    allowed: bool
+    reason: str
+    prefix: str
+    retry_cost_bytes: int
+    penalty_multiplier: float
 
 
 @dataclass(frozen=True)
@@ -119,6 +142,24 @@ class QuicDefenseConfig:
     initial_cipher_suite: str = "aes128_gcm"
     token_aead_suite: str = "aes256_gcm"
     token_ttl_s: float = 30.0
+    token_rotation_interval_s: float = 0.0
+    token_max_issues_per_epoch: int = 0
+    token_grace_epochs: int = 1
+    token_key_update_mode: str = "hkdf_ratchet"
+    token_anti_replay_cache_size: int = 0
+    token_anti_replay_mode: str = "strict_single_use"
+    enable_amp_aware_rate_limit: bool = False
+    retry_prefix_rate_per_sec: float = 50.0
+    retry_prefix_burst: float = 20.0
+    retry_prefix_egress_bps: float = 200_000.0
+    retry_prefix_egress_burst_bytes: float = 8_000.0
+    retry_global_rate_per_sec: float = 5_000.0
+    retry_global_burst: float = 500.0
+    validated_prefix_rate_multiplier: float = 1.0
+    rate_limit_ipv4_prefix_len: int = 24
+    rate_limit_ipv6_prefix_len: int = 48
+    rate_limit_max_prefixes: int = 16384
+    rate_limit_penalty_cap: float = 4.0
     zero_rtt_max_entries: int = 65536
     zero_rtt_epoch_window_s: float = 60.0
     path_challenge_ttl_s: float = 5.0
