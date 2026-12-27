@@ -1,0 +1,72 @@
+name: CI and Paper Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: Pytest (Python 3.12)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package and test dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e . pytest
+
+      - name: Run test suite
+        run: pytest -v
+
+  paper:
+    name: Compile IEEEtran Paper PDF
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install TeX Live and PDF inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            texlive-latex-recommended \
+            texlive-latex-extra \
+            texlive-pictures \
+            texlive-publishers \
+            texlive-science \
+            texlive-bibtex-extra \
+            texlive-fonts-recommended \
+            poppler-utils
+
+      - name: Build paper.pdf (IEEEtran + BibTeX)
+        working-directory: paper
+        run: |
+          pdflatex -interaction=nonstopmode -halt-on-error paper.tex
+          bibtex paper
+          pdflatex -interaction=nonstopmode -halt-on-error paper.tex
+          pdflatex -interaction=nonstopmode -halt-on-error paper.tex
+
+      - name: Verify PDF page count and unresolved references
+        working-directory: paper
+        run: |
+          pdfinfo paper.pdf | grep -E "^(Pages|File size):"
+          if pdftotext paper.pdf - | grep -Eq '\[\?\]|\?\?'; then
+            echo "ERROR: unresolved citation or reference found in paper.pdf"
+            exit 1
+          fi
+
+      - name: Upload compiled PDF artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quic-retry-amplification-shield-paper
+          path: paper/paper.pdf
