@@ -445,20 +445,94 @@ Table~\ref{tab:stage4a_contention} and Fig.~\ref{fig:contention} quantify shared
 \end{center}
 \end{table}
 
+\subsection{Stage 4b Native C/OpenSSL Fast-Path, Head-to-Head Baselines, Lifecycle \& 8-Invariant Audit}
+\textbf{Native C11/OpenSSL~3 vs.\ CPython/\texttt{RLock}:} Table~\ref{tab:native_c} compares a standalone C11 benchmark (\texttt{native/quic\_crypto\_bench.c}, compiled with \texttt{gcc -O3 -std=c11 -lcrypto -lm}, zero warnings) against CPython single-thread and 4-thread \texttt{RLock}-guarded execution on the exact same CPU (20 trials $\times$ 1,000 samples, 100 warmup, archived in \texttt{data/native\_c\_vs\_python.json}). Because Python's \texttt{cryptography} package wraps OpenSSL~C \texttt{EVP} routines and retains pre-initialized cipher contexts, single-thread AEAD seal/open runs within 0.86$\times$--1.37$\times$ of raw C (Python is slightly faster on \texttt{aes128\_gcm} open because our C loop re-invokes \texttt{EVP\_DecryptInit\_ex} per packet). Native C clearly dominates \texttt{hkdf\_sha256} Initial key derivation (11.33~$\mu$s vs.\ 24.85~$\mu$s, 2.19$\times$) and \texttt{retry\_tag\_verify} (0.77~$\mu$s vs.\ 1.20~$\mu$s, 1.55$\times$), where Python wrapper overhead across multiple HMAC calls accumulates. Under 4-thread \texttt{RLock} contention, CPython throughput drops 7.7$\times$--54.0$\times$ behind single-threaded native C, directly reinforcing the shard-per-core deployment recommendation.
+
+\begin{table}[htbp]
+\caption{Native C11/OpenSSL~3 vs.\ CPython Single-Thread \& 4-Thread \texttt{RLock} (20$\times$1,000)}
+\begin{center}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{llcccc}
+\toprule
+\textbf{Operation} & \textbf{Suite} & \textbf{C ($\mu$s)} & \textbf{Py ST ($\mu$s)} & \textbf{Py/C} & \textbf{C / PyMT4} \\
+\midrule
+\texttt{aead\_seal\_1200b} & \texttt{aes128\_gcm} & 0.855 & 1.041 & 1.22$\times$ & 15.36$\times$ \\
+\texttt{aead\_open\_1200b} & \texttt{aes128\_gcm} & 0.905 & 0.776 & 0.86$\times$ & 15.43$\times$ \\
+\texttt{aead\_seal\_1200b} & \texttt{aes256\_gcm} & 0.879 & 1.024 & 1.16$\times$ & 22.05$\times$ \\
+\texttt{aead\_open\_1200b} & \texttt{aes256\_gcm} & 0.887 & 0.797 & 0.90$\times$ & 26.21$\times$ \\
+\texttt{aead\_seal\_1200b} & \texttt{chacha20} & 2.083 & 2.852 & 1.37$\times$ & 34.44$\times$ \\
+\texttt{aead\_open\_1200b} & \texttt{chacha20} & 2.011 & 2.578 & 1.28$\times$ & 7.69$\times$ \\
+\texttt{retry\_tag\_verify} & \texttt{aes128\_gcm} & 0.771 & 1.199 & 1.55$\times$ & 54.02$\times$ \\
+\texttt{derive\_initial\_keys} & \texttt{hkdf\_sha256} & 11.328 & 24.846 & 2.19$\times$ & 8.37$\times$ \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:native_c}
+\end{center}
+\end{table}
+
+\textbf{Executable Head-to-Head Baselines \& Realistic X.509 Flight Sizing:} Using \texttt{EphemeralX509CertChain} (\texttt{lifecycle.py}), we generate a real ECDSA P-256 Root CA (381~B DER) to server leaf (375~B DER) certificate chain, yielding a 1,055-byte TLS~1.3 server flight (21.10$\times$ uncapped amplification against a 50~B \texttt{Initial}). Table~\ref{tab:h2h} evaluates four executable defenses on identical hardware and mixed load (200$\times$50~B + 400 valid-key 1,200~B + 400 forged-AEAD 1,200~B + 60 benign clients, \texttt{data/head\_to\_head\_results.json}). \texttt{full\_retry\_aead\_hp\_shield} cuts egress 369.8$\times$ below \texttt{rfc9000\_3x\_only} (1,141~B vs.\ 422,000~B) and 80.6$\times$ below \texttt{turboretry\_stateless} (91,968~B), while imposing zero client puzzle work unlike \texttt{syn\_pow\_hashcash\_d10} (822.4~$\mu$s mean client SHA-256 PoW burden per benign handshake).
+
+\begin{table}[htbp]
+\caption{Head-to-Head Executable Baselines (Real 1,055\,B X.509 Flight, 60 Benign)}
+\begin{center}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Policy} & \textbf{Out (B)} & \textbf{Total / Forged} & \textbf{Forged ($\mu$s)} & \textbf{Benign} & \textbf{Client PoW} \\
+\midrule
+\texttt{rfc9000\_3x\_only} & 422,000 & 0.435x / 0.000x & 55.53 & 60/60 & 0.0~$\mu$s \\
+\texttt{turboretry\_stateless} & 91,968 & 0.095x / 0.095x & 12.46 & 60/60 & 0.0~$\mu$s \\
+\texttt{syn\_pow\_hashcash\_d10} & 0 & 0.000x / 0.000x & 0.92 & 60/60 & 822.4~$\mu$s \\
+\texttt{full\_retry\_aead\_hp\_shield} & 1,141 & 0.001x / 0.000x & 68.98 & 60/60 & 0.0~$\mu$s \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:h2h}
+\end{center}
+\end{table}
+
+\textbf{High-Power Loss Sweep ($n=200$/arm), 8-Invariant Audit \& Combined Stress:} To resolve the underpowered $n=32$ Stage~3 slices, Table~\ref{tab:stage4b_hp} runs $n=200$ handshakes per arm with exact 95\% Wilson score intervals and Holm-Bonferroni Fisher tests (\texttt{data/stage4b\_results.json}). At 15\% loss, \texttt{tuple\_idempotent} eliminates all 23 false PTO drops (200/200 vs.\ 177/200, $p_{\text{Holm}}=4.88\times10^{-7}$); at 25\% loss, it eliminates all 57 false PTO drops (200/200 vs.\ 143/200, $p_{\text{Holm}}=7.82\times10^{-19}$). \texttt{QuicSecurityProofAuditor} passes 8/8 property-based invariants (304/304 randomized trials across \texttt{INV-1}--\texttt{INV-8}, including RFC~9000 \texttt{NEW\_TOKEN} single-use IP binding and RFC~9001 Section~6 \texttt{KeyUpdate} forward-secrecy zeroization). In the combined simultaneous stress matrix (970,000~B mixed attack + 50 \texttt{0-RTT} replays + 50 token-burn probes + 50 benign \texttt{Retry}/\texttt{NEW\_TOKEN}/\texttt{KeyUpdate} flows), egress is clamped to 1,141~B (0.00118x) with 200/200 undersized drops, 450 forged-AEAD drops, 390 rate-limit drops, 50/50 benign completions, 50/50 \texttt{NEW\_TOKEN} repeats, 50/50 token-burn rejections, 50/50 retired \texttt{KeyUpdate} rejections, and 50/50 unique \texttt{0-RTT} accepts / 50/50 replay blocks.
+
+\begin{table}[htbp]
+\caption{Stage 4b High-Power Loss Sweep ($n=200$/Arm, 95\% Wilson CIs, 4 PTO Retries)}
+\begin{center}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccc}
+\toprule
+\textbf{Loss / Mode} & \textbf{Completed} & \textbf{Wilson 95\% CI} & \textbf{False PTO} & \textbf{$p_{\text{Holm}}$} \\
+\midrule
+0\% / \texttt{strict\_single\_use} & 200/200 (100.0\%) & [98.12, 100.00] & 0 & 1.000 \\
+0\% / \texttt{tuple\_idempotent} & 200/200 (100.0\%) & [98.12, 100.00] & 0 & -- \\
+\midrule
+15\% / \texttt{strict\_single\_use} & 177/200 (88.5\%) & [83.34, 92.21] & 23 & $4.88\times10^{-7}$ \\
+15\% / \texttt{tuple\_idempotent} & 200/200 (100.0\%) & [98.12, 100.00] & 0 & -- \\
+\midrule
+25\% / \texttt{strict\_single\_use} & 143/200 (71.5\%) & [64.88, 77.30] & 57 & $7.82\times10^{-19}$ \\
+25\% / \texttt{tuple\_idempotent} & 200/200 (100.0\%) & [98.12, 100.00] & 0 & -- \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:stage4b_hp}
+\end{center}
+\end{table}
+
+\textbf{Symbolic Formal Model (\texttt{ProVerif}):} Strictly separated from the 304-trial property-based audit above, \texttt{formal/quic\_retry\_shield.pv} encodes a Dolev-Yao ProVerif model specifying seven queries: post-compromise secrecy of \texttt{K2\_csprng}, reachability of \texttt{hkdf\_next(K1\_ratchet, E2)}, \texttt{KeyUpdate} payload secrecy, injective \texttt{0-RTT} correspondence, \texttt{tuple\_idempotent} Retry binding, injective \texttt{PATH\_CHALLENGE} migration authenticity, and post-AEAD token-burn resistance. Because \texttt{proverif} and OCaml/\texttt{opam} are not installed in this Ubuntu~24.04 environment, the model is archived unexecuted without fabricating verifier output (\texttt{formal/README.md}).
+
 \section{Discussion, Deployment, Limitations \& Threats to Validity}
-\textbf{Deployment Guidance:} Operators running stateless anycast fleets with periodic secret resynchronization should adopt \texttt{csprng} rotation with \texttt{grace\_epochs=1}; operators constrained to zero-RPC startup coordination may use \texttt{hkdf\_ratchet} while treating single-node key compromise as invalidating the entire epoch chain. Deployments facing large forged-AEAD floods can choose \texttt{retry\_first\_plus\_rl} (0.00335x egress, 19.40~$\mu$s) to protect server CPU, reserving \texttt{aead\_before\_retry} (0.00000x egress, 74.89~$\mu$s) for bandwidth-constrained edges. Retry anti-replay caches should prefer \texttt{tuple\_idempotent} over \texttt{strict\_single\_use} to avoid turning moderate packet loss into self-inflicted handshake failure. Finally, because Stage~4a confirms throughput regression under single-process CPython threading, production deployments should run one event loop per core via \texttt{SO\_REUSEPORT} sharing stateless epoch keys (or a C/Rust/DPDK dataplane).
+\textbf{Novelty Scope \& Deployment Guidance:} We explicitly position this work as \emph{rigorous reference engineering, reproducible measurement, and defense composition} rather than zero-day vulnerability discovery against live Internet servers. Operators running stateless anycast fleets with periodic secret resynchronization should adopt \texttt{csprng} rotation with \texttt{grace\_epochs=1}; operators constrained to zero-RPC startup coordination may use \texttt{hkdf\_ratchet} while treating single-node key compromise as invalidating the entire epoch chain. Deployments facing large forged-AEAD floods can choose \texttt{retry\_first\_plus\_rl} (0.00335x egress, 19.40~$\mu$s) to protect server CPU, reserving \texttt{aead\_before\_retry} (0.00000x egress, 68.98~$\mu$s) for bandwidth-constrained edges. Retry anti-replay caches should prefer \texttt{tuple\_idempotent} over \texttt{strict\_single\_use}. Finally, because both Stage~4a and native C/OpenSSL benchmarks show severe \texttt{RLock}/GIL degradation under multi-threading, production deployments should run one event loop per core via \texttt{SO\_REUSEPORT} sharing stateless epoch keys (or a native C/Rust/DPDK dataplane).
 
 \textbf{Limitations \& Threats to Validity:}
 \begin{enumerate}
-    \item \textbf{Single-Run Stage 2--3 Loss Slices \& Cloud Preemption:} While Stage~4a replaces microbenchmark point estimates with \StageFourATrials-trial bootstrap and Student-$t$ CIs, individual Stage~3 loss-recovery arms carry $n=32$ handshakes per policy (yielding $p_{\text{Holm}}=0.1585$ at 15\% and 25\% loss despite overwhelming pooled significance) and 4 shared cloud vCPUs introduce occasional multi-millisecond preemption spikes under thread oversubscription (e.g., 15.66~ms P99 at $w=8$). Stage~4b will execute an automated 8-invariant property-based audit and combined adversarial stress matrix.
-    \item \textbf{Userspace Simulation Scope:} Measurements use isolated \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP and \texttt{AF\_UNIX} sockets plus userspace impairment relaying rather than WAN RTT distributions, real middlebox NAT rebindings, or kernel-bypass XDP/DPDK packet rings.
-    \item \textbf{Partial TLS~1.3 State Machine:} While RFC~9001 \texttt{Initial}, \texttt{Retry}, and Short Header AEAD/HP match Appendix~A.1--A.5 byte-for-byte, the server flight models a padded \texttt{Initial} response without full X.509 certificate chains, \texttt{NEW\_TOKEN} issuance, or TLS~1.3 \texttt{Handshake} key updates.
-    \item \textbf{Memory Zeroization in CPython:} Evicted token keys stored inside mutable \texttt{bytearray} slots are overwritten with zeros, but transient immutable \texttt{bytes} copies passed into \texttt{cryptography} bindings remain subject to CPython garbage collection rather than \texttt{mlock}/\texttt{explicit\_bzero}.
+    \item \textbf{Unexecuted Symbolic Model:} \texttt{formal/quic\_retry\_shield.pv} is provided for machine-checked Dolev-Yao verification, but \texttt{proverif} is absent in our build host; automated symbolic proof results remain pending external execution.
+    \item \textbf{Userspace Simulation Scope:} Live socket tests use isolated \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP and \texttt{AF\_UNIX} sockets plus userspace impairment relaying rather than WAN RTT distributions, real middlebox NAT rebindings, or kernel-bypass XDP/DPDK packet rings.
+    \item \textbf{Reference vs.\ Production Stack:} Although \texttt{lifecycle.py} now implements real ECDSA P-256 X.509 certificate chains, RFC~9000 \texttt{NEW\_TOKEN}, and RFC~9001 Section~6 \texttt{KeyUpdate}, our server does not replace full production stacks (\texttt{quiche}, \texttt{picoquic}, \texttt{msquic}, or \texttt{ngtcp2}) and omits full TLS~1.3 transcript negotiation.
+    \item \textbf{Memory Zeroization in CPython:} Evicted token and \texttt{KeyUpdate} secrets stored inside mutable \texttt{bytearray} slots are overwritten with zeros, but transient immutable \texttt{bytes} copies passed into \texttt{cryptography} bindings remain subject to CPython garbage collection rather than \texttt{mlock}/\texttt{explicit\_bzero}.
     \item \textbf{Shared-NAT Evasion:} As quantified in Table~\ref{tab:ratelimit}, prefix-based rate limiting inherently trades amplification suppression against collateral blocking whenever attackers spoof inside a victim's own \texttt{/24} subnet.
 \end{enumerate}
 
 \section{Conclusion}
-\textbf{QUIC-Retry-Amplification-Shield} integrates RFC~9000 wire framing, verified RFC~9001 AEAD and header protection, key-updating stateless Retry tokens, amplification-aware prefix rate limiting, a fail-closed \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE} migration guards. Across executed benchmarks, layered enforcement cuts mixed-flood amplification from 5.760x (72.00x undersized) to 0.0467x (\texttt{aead\_before\_retry}) and clamps distributed 4,000-packet valid-key floods to \StageThreeDistRlAmp x (\StageThreeDistRlDropPct\% dropped, 40/40 benign preserved) and forged-AEAD floods to 0.00335x (\texttt{retry\_first\_plus\_rl}) or 0.00000x (\texttt{aead\_first\_plus\_rl}). \texttt{csprng} rotation with \texttt{grace\_epochs=1} eliminates mid-flight rotation drops (0/16 to 16/16, $p_{\text{Holm}}=2.66\times10^{-8}$) while blocking post-compromise epoch forgery (0/25, $p_{\text{Holm}}=1.42\times10^{-13}$), post-AEAD commit defeats token-burn DoS, and \texttt{tuple\_idempotent} tracking eliminates pooled false PTO blocks (52/192 to 0/192, $p_{\text{Holm}}=\text{\StageFourAHypPooledPtoPHolm}$). Stage~4a \StageFourATrials-trial dispersion and $w=1..16$ contention sweeps quantify AES-NI equivalence between \texttt{aes128\_gcm} and \texttt{aes256\_gcm}, confirm \texttt{csprng} rotation speed, verify atomic concurrency under \StageFourARaceThreads-thread token replay races, and motivate shard-per-core deployment. Stage~4b will complete the automated 8-invariant property-based security audit and combined stress matrix prior to v1.0.0 release.
+\textbf{QUIC-Retry-Amplification-Shield} delivers a rigorously measured reference implementation combining RFC~9000 wire framing, verified RFC~9001 AEAD and header protection, key-updating stateless Retry tokens, amplification-aware prefix rate limiting, a fail-closed \texttt{0-RTT} strike register, \texttt{PATH\_CHALLENGE} migration guards, real X.509 certificate-flight sizing, RFC~9000 \texttt{NEW\_TOKEN}, and RFC~9001 Section~6 \texttt{KeyUpdate}. Executed head-to-head baselines confirm 369.8$\times$ lower flood egress than \texttt{rfc9000\_3x\_only} and 80.6$\times$ lower egress than \texttt{turboretry\_stateless} without client-side PoW latency. Native C11/OpenSSL~3 comparisons isolate where CPython overhead concentrates (2.19$\times$ HKDF, 7.7$\times$--54.0$\times$ under 4-thread \texttt{RLock}). High-power $n=200$/arm loss sweeps eliminate all false PTO blocks (57/200 to 0/200 at 25\% loss, $p_{\text{Holm}}=7.82\times10^{-19}$), and the automated 8-invariant property audit passes 304/304 randomized trials alongside a combined simultaneous stress matrix (0.00118x attack amp., 50/50 benign OK). A clean Dolev-Yao ProVerif model is archived for independent symbolic checking ahead of v1.0.0 release.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

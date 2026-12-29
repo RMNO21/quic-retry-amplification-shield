@@ -11,3 +11,4 @@ build/
 *.out
 *.toc
 .DS_Store
+native/quic_crypto_bench

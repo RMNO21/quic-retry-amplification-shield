@@ -32,6 +32,12 @@ from .retry_shield import (
     StatelessRetryTokenEngine,
     ZeroRttStrikeRegister,
 )
+from .lifecycle import (
+    CertificateFlight,
+    EphemeralX509CertChain,
+    KeyUpdateEngine,
+    NewTokenEngine,
+)
 from .stage3_controls import (
     SUPPORTED_KEY_UPDATE_MODES,
     AmplificationAwareRateLimiter,
@@ -43,10 +49,14 @@ from .stage3_controls import (
 __all__ = [
     "AmplificationAwareRateLimiter",
     "AntiAmplificationLedger",
+    "CertificateFlight",
     "ConnectionMigrationGuard",
+    "EphemeralX509CertChain",
     "INITIAL_SALT_V1",
     "InvalidTag",
+    "KeyUpdateEngine",
     "KeyUpdatingRetryTokenEngine",
+    "NewTokenEngine",
     "PATH_CHALLENGE_FRAME_TYPE",
     "PATH_RESPONSE_FRAME_TYPE",
     "QUIC_V1_VERSION",

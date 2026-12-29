@@ -30,5 +30,14 @@ PYTHONPATH=src python3 benchmarks/benchmark_stage3_quic.py
 echo "=== Running Stage 4a benchmarks ==="
 PYTHONPATH=src python3 benchmarks/benchmark_stage4a_quic.py
 
+echo "=== Running Native C/OpenSSL vs CPython benchmark ==="
+PYTHONPATH=src python3 benchmarks/benchmark_native_c_vs_python.py
+
+echo "=== Running Head-to-Head Baseline benchmark ==="
+PYTHONPATH=src python3 benchmarks/benchmark_head_to_head.py
+
+echo "=== Running Stage 4b audit & high-power benchmark ==="
+PYTHONPATH=src python3 benchmarks/benchmark_stage4b_quic.py
+
 echo "=== Done ==="
 ls -lh data/*.json

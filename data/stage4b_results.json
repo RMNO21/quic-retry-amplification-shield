@@ -1,0 +1,252 @@
+{
+  "stage": "4b",
+  "environment": {
+    "timestamp_utc": "2026-12-29T23:42:49.357433+00:00",
+    "os": "Linux",
+    "kernel": "6.18.65",
+    "machine": "x86_64",
+    "cpu_model": "INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz",
+    "cpu_count": 4,
+    "python_version": "3.12.16",
+    "cryptography_version": "50.0.2"
+  },
+  "high_power_loss_sweep": {
+    "n_per_arm": 200,
+    "max_pto_retries": 4,
+    "rows": [
+      {
+        "loss_rate": 0.0,
+        "anti_replay_mode": "strict_single_use",
+        "n_trials": 200,
+        "completed": 200,
+        "completion_pct": 100.0,
+        "wilson_ci95_low_pct": 98.12,
+        "wilson_ci95_high_pct": 100.0,
+        "false_pto_blocks": 0,
+        "total_pto_retransmissions": 0
+      },
+      {
+        "loss_rate": 0.0,
+        "anti_replay_mode": "tuple_idempotent",
+        "n_trials": 200,
+        "completed": 200,
+        "completion_pct": 100.0,
+        "wilson_ci95_low_pct": 98.12,
+        "wilson_ci95_high_pct": 100.0,
+        "false_pto_blocks": 0,
+        "total_pto_retransmissions": 0
+      },
+      {
+        "loss_rate": 0.15,
+        "anti_replay_mode": "strict_single_use",
+        "n_trials": 200,
+        "completed": 177,
+        "completion_pct": 88.5,
+        "wilson_ci95_low_pct": 83.34,
+        "wilson_ci95_high_pct": 92.21,
+        "false_pto_blocks": 23,
+        "total_pto_retransmissions": 23
+      },
+      {
+        "loss_rate": 0.15,
+        "anti_replay_mode": "tuple_idempotent",
+        "n_trials": 200,
+        "completed": 200,
+        "completion_pct": 100.0,
+        "wilson_ci95_low_pct": 98.12,
+        "wilson_ci95_high_pct": 100.0,
+        "false_pto_blocks": 0,
+        "total_pto_retransmissions": 34
+      },
+      {
+        "loss_rate": 0.25,
+        "anti_replay_mode": "strict_single_use",
+        "n_trials": 200,
+        "completed": 143,
+        "completion_pct": 71.5,
+        "wilson_ci95_low_pct": 64.88,
+        "wilson_ci95_high_pct": 77.3,
+        "false_pto_blocks": 57,
+        "total_pto_retransmissions": 57
+      },
+      {
+        "loss_rate": 0.25,
+        "anti_replay_mode": "tuple_idempotent",
+        "n_trials": 200,
+        "completed": 200,
+        "completion_pct": 100.0,
+        "wilson_ci95_low_pct": 98.12,
+        "wilson_ci95_high_pct": 100.0,
+        "false_pto_blocks": 0,
+        "total_pto_retransmissions": 68
+      }
+    ],
+    "hypothesis_tests": [
+      {
+        "comparison": "idemp_vs_strict_loss_0pct_completion",
+        "test_name": "fisher_exact",
+        "statistic": 1.0,
+        "p_value": 1.0,
+        "p_holm": 1.0,
+        "effect_size_name": "odds_ratio_ha05",
+        "effect_size": 1.0,
+        "n_a": 200,
+        "n_b": 200,
+        "significant_alpha_005": false,
+        "note": "High-power n=200/arm Wilson-CI comparison"
+      },
+      {
+        "comparison": "strict_vs_idemp_loss_0pct_false_pto_blocks",
+        "test_name": "fisher_exact",
+        "statistic": 1.0,
+        "p_value": 1.0,
+        "p_holm": 1.0,
+        "effect_size_name": "odds_ratio_ha05",
+        "effect_size": 1.0,
+        "n_a": 200,
+        "n_b": 200,
+        "significant_alpha_005": false,
+        "note": "High-power n=200/arm false PTO drops"
+      },
+      {
+        "comparison": "idemp_vs_strict_loss_15pct_completion",
+        "test_name": "fisher_exact",
+        "statistic": 53.0901,
+        "p_value": 1.2192830284960651e-07,
+        "p_holm": 4.877132113984261e-07,
+        "effect_size_name": "odds_ratio_ha05",
+        "effect_size": 53.0901,
+        "n_a": 200,
+        "n_b": 200,
+        "significant_alpha_005": true,
+        "note": "High-power n=200/arm Wilson-CI comparison"
+      },
+      {
+        "comparison": "strict_vs_idemp_loss_15pct_false_pto_blocks",
+        "test_name": "fisher_exact",
+        "statistic": 53.0901,
+        "p_value": 1.2192830284960868e-07,
+        "p_holm": 4.877132113984261e-07,
+        "effect_size_name": "odds_ratio_ha05",
+        "effect_size": 53.0901,
+        "n_a": 200,
+        "n_b": 200,
+        "significant_alpha_005": true,
+        "note": "High-power n=200/arm false PTO drops"
+      },
+      {
+        "comparison": "idemp_vs_strict_loss_25pct_completion",
+        "test_name": "fisher_exact",
+        "statistic": 160.6794,
+        "p_value": 1.303975298473631e-19,
+        "p_holm": 7.823851790841786e-19,
+        "effect_size_name": "odds_ratio_ha05",
+        "effect_size": 160.6794,
+        "n_a": 200,
+        "n_b": 200,
+        "significant_alpha_005": true,
+        "note": "High-power n=200/arm Wilson-CI comparison"
+      },
+      {
+        "comparison": "strict_vs_idemp_loss_25pct_false_pto_blocks",
+        "test_name": "fisher_exact",
+        "statistic": 160.6794,
+        "p_value": 1.3039752984742055e-19,
+        "p_holm": 7.823851790841786e-19,
+        "effect_size_name": "odds_ratio_ha05",
+        "effect_size": 160.6794,
+        "n_a": 200,
+        "n_b": 200,
+        "significant_alpha_005": true,
+        "note": "High-power n=200/arm false PTO drops"
+      }
+    ]
+  },
+  "security_invariant_audit": {
+    "all_passed": true,
+    "invariants_passed": 8,
+    "invariants_total": 8,
+    "total_trials_ok": 304,
+    "total_trials": 304,
+    "invariants": [
+      {
+        "id": "INV-1",
+        "name": "1200B_floor_and_3x_cap",
+        "passed": true,
+        "trials_ok": 50,
+        "trials_total": 50
+      },
+      {
+        "id": "INV-2",
+        "name": "token_unforgeability_csprng_pcs",
+        "passed": true,
+        "trials_ok": 50,
+        "trials_total": 50
+      },
+      {
+        "id": "INV-3",
+        "name": "pre_aead_token_burn_resistance",
+        "passed": true,
+        "trials_ok": 40,
+        "trials_total": 40
+      },
+      {
+        "id": "INV-4",
+        "name": "tuple_idempotent_replay_isolation",
+        "passed": true,
+        "trials_ok": 40,
+        "trials_total": 40
+      },
+      {
+        "id": "INV-5",
+        "name": "zero_rtt_fail_closed_strike_register",
+        "passed": true,
+        "trials_ok": 51,
+        "trials_total": 51
+      },
+      {
+        "id": "INV-6",
+        "name": "off_path_migration_soundness",
+        "passed": true,
+        "trials_ok": 40,
+        "trials_total": 40
+      },
+      {
+        "id": "INV-7",
+        "name": "rate_limiter_lru_and_refund_fairness",
+        "passed": true,
+        "trials_ok": 3,
+        "trials_total": 3
+      },
+      {
+        "id": "INV-8",
+        "name": "new_token_and_key_update_fs",
+        "passed": true,
+        "trials_ok": 30,
+        "trials_total": 30
+      }
+    ]
+  },
+  "combined_stress_matrix": {
+    "attack_in_bytes": 970000,
+    "attack_out_bytes": 1141,
+    "attack_amp_factor": 0.00118,
+    "x509_flight_bytes": 1054,
+    "undersized_dropped": 200,
+    "forged_aead_dropped": 450,
+    "rate_limit_dropped": 390,
+    "zero_rtt_accepted": 50,
+    "zero_rtt_replays_blocked": 50,
+    "benign_ok": 50,
+    "benign_total": 50,
+    "new_token_repeat_ok": 50,
+    "token_burn_blocked": 50,
+    "key_update_retired_blocked": 50
+  },
+  "formal_model_status": {
+    "model_file": "formal/quic_retry_shield.pv",
+    "proverif_installed": false,
+    "output_file": null,
+    "status": "awaiting_proverif_install"
+  }
+}
