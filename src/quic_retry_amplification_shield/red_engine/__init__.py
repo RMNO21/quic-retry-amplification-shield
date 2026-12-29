@@ -18,6 +18,16 @@ from .stage3_evaluators import (
     RateLimitingEvaluationHarness,
     TokenRotationSweepEvaluator,
 )
+from .stage4a_dispersion import (
+    QuicDispersionAndScalingAnalyzer,
+    bootstrap_ci95,
+    fisher_exact_two_sided,
+    holm_bonferroni_adjust,
+    linear_percentile,
+    mann_whitney_u_test,
+    student_t_crit_95,
+    summarize_trials,
+)
 
 __all__ = [
     "DEFAULT_JITTER_PROFILES",
@@ -26,10 +36,18 @@ __all__ = [
     "LossReorderRecoverySweepEvaluator",
     "NetworkImpairmentProxy",
     "ProtectedInitialAttacker",
+    "QuicDispersionAndScalingAnalyzer",
     "QuicSpoofAndReplayAttacker",
     "QuicStage1Evaluator",
     "QuicStage2Evaluator",
     "RateLimitingEvaluationHarness",
     "TokenRotationSweepEvaluator",
     "assert_isolated_loopback",
+    "bootstrap_ci95",
+    "fisher_exact_two_sided",
+    "holm_bonferroni_adjust",
+    "linear_percentile",
+    "mann_whitney_u_test",
+    "student_t_crit_95",
+    "summarize_trials",
 ]

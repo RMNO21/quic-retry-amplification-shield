@@ -27,5 +27,8 @@ PYTHONPATH=src python3 benchmarks/benchmark_stage2_quic.py
 echo "=== Running Stage 3 benchmarks ==="
 PYTHONPATH=src python3 benchmarks/benchmark_stage3_quic.py
 
+echo "=== Running Stage 4a benchmarks ==="
+PYTHONPATH=src python3 benchmarks/benchmark_stage4a_quic.py
+
 echo "=== Done ==="
 ls -lh data/*.json

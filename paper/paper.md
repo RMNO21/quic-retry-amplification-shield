@@ -83,9 +83,40 @@ Live `127.0.0.1`/`127.0.0.2` UDP rate limiting dropped `180/200` flood packets (
 
 Under escalating reordering/duplication (`0/0` through `50%` reorder / `20%` dup, 4% baseline loss), `tuple_idempotent` completed `32/32` (**100.00%**) handshakes across all five regimes (`P50 17.00 ms / P99 98.62 ms` at `50/20`, 90 reorders, 39 duplicates) with zero false Retry blocks and strictly `8/8` unique server `0-RTT` accepts.
 
+### 3.5 Stage 4a 20-Trial Dispersion, Hypothesis Tests & Multi-Thread Contention (`data/stage4a_results.json`)
+20-trial post-warmup sweeps (`200` samples/trial, `50` warmup, `10,000` bootstrap resamples, seed `20261229`) on Linux `6.18.65` (`Xeon Platinum 8581C`, 4 vCPU, Python `3.12.16`, `cryptography` `50.0.2`):
+
+| Operation | Suite / Variant | Mean [Boot 95% CI] (us) | P50 (IQR) (us) | P99 (us) | CV | ops/s |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `retry_tag_verify` | `aes128_gcm` | 1.16 [1.14, 1.20] | 1.11 (0.04) | 1.56 | 0.724 | 860,095.2 |
+| `zero_rtt_strike_check` | `blake2b_16b` | 1.36 [1.30, 1.43] | 1.20 (0.07) | 3.36 | 1.719 | 736,019.9 |
+| `retry_token_issue` | `aes256_gcm_csprng` | 3.75 [3.71, 3.79] | 3.57 (0.11) | 8.87 | 0.443 | 266,510.2 |
+| `retry_token_rotate` | `csprng` | 4.20 [4.15, 4.25] | 3.95 (0.15) | 10.03 | 0.413 | 238,255.8 |
+| `retry_token_rotate` | `hkdf_ratchet` | 7.32 [7.16, 7.50] | 6.67 (0.23) | 25.44 | 0.706 | 136,596.5 |
+| `retry_token_verify_idemp` | `aes256_gcm_csprng` | 8.27 [7.49, 9.47] | 6.75 (0.28) | 29.54 | 4.091 | 120,941.1 |
+| `rate_limit_allow_check` | `prefix_24_lru` | 11.20 [11.13, 11.29] | 10.56 (0.36) | 31.59 | 0.285 | 89,251.8 |
+| `protect_initial_1200b` | `aes128_gcm` | 12.38 [12.19, 12.61] | 11.40 (0.38) | 37.28 | 0.417 | 80,755.7 |
+| `protect_initial_1200b` | `aes256_gcm` | 12.39 [12.29, 12.49] | 11.53 (0.34) | 35.05 | 0.304 | 80,704.6 |
+| `forged_aead_drop` | `retry_before_aead` | 14.22 [14.02, 14.50] | 13.16 (0.67) | 37.66 | 0.490 | 70,338.3 |
+| `unprotect_initial_1200b` | `aes128_gcm` | 15.91 [15.75, 16.09] | 14.84 (0.67) | 41.30 | 0.271 | 62,843.3 |
+| `unprotect_initial_1200b` | `aes256_gcm` | 15.93 [15.81, 16.06] | 14.89 (0.57) | 41.98 | 0.281 | 62,758.6 |
+| `protect_initial_1200b` | `chacha20_poly1305` | 16.45 [16.24, 16.66] | 14.76 (1.09) | 49.45 | 0.409 | 60,781.6 |
+| `unprotect_initial_1200b` | `chacha20_poly1305` | 20.59 [19.50, 22.03] | 17.75 (1.16) | 52.68 | 2.140 | 48,559.1 |
+| `derive_initial_keys` | `aes128_gcm` | 24.00 [23.81, 24.19] | 22.78 (0.85) | 50.57 | 0.229 | 41,663.0 |
+| `forged_aead_drop` | `aead_before_retry` | 50.04 [49.45, 50.67] | 46.76 (4.86) | 87.95 | 0.221 | 19,985.0 |
+
+- **Holm-Bonferroni nonparametric tests (11 comparisons)**:
+  - `aes128_gcm` vs `chacha20_poly1305` protect/unprotect: `U=0.0`, `p_holm=4.75e-7`, Cliff's `delta=-1.0`.
+  - `aes128_gcm` vs `aes256_gcm` protect: `U=165.0`, `p=0.3507`, `p_holm=0.3507`, `delta=-0.175` (not significant).
+  - `csprng` vs `hkdf_ratchet` rotation: `U=0.0`, `p_holm=4.75e-7`, `delta=-1.0` (`42.6%` faster).
+  - `aead_before_retry` vs `retry_before_aead` forged drop: `U=0.0`, `p_holm=4.75e-7`, `delta=+1.0` (`3.52x` CPU cost).
+  - Fisher exact tests: epoch-2 forgery (`hkdf` 25/25 vs `csprng` 0/25, `p_holm=1.42e-13`), mid-flight survival (`grace=1` 16/16 vs `grace=0` 0/16, `p_holm=2.66e-8`), `loss_15pct` (`p=0.0528, p_holm=0.1585`, n.s.) and `loss_25pct` (`p=0.0534, p_holm=0.1585`, n.s.) individually at `n=32`, pooled false PTO blocks (`52/192` vs `0/192`, `p_holm=8.10e-17`, `OR=143.86`), and 4,000-packet flood drops (`3,920/4,000` vs `0/4,000`, `p < 1e-300`).
+- **Multi-thread shared-`RLock`/GIL contention (`w=1..16`, 800 valid + 800 forged + 160 legit + 160 `0-RTT`)**: All worker counts preserved `160/160` benign handshakes, `80/80` unique `0-RTT` accepts, `80/80` replays blocked, and `0.00237x` (`aead_plus_amp_rl`) / `0.00357x` (`retry_first_plus_rl`) attack amplification. Throughput declined from `11,534.6` to `8,226.0 dps` (`-28.7%`) under `aead_plus_amp_rl` (with a `15,662.88 us` P99 preemption spike at `w=8`) and from `22,239.6` to `14,066.0 dps` (`-36.8%`) under `retry_first_plus_rl`, motivating shard-per-core `SO_REUSEPORT` deployment.
+- **Barrier-synchronized 16-thread Retry token replay race**: `strict_single_use` accepted strictly `1/16` (`15` blocked); `tuple_idempotent` accepted `16/16` same-tuple; both blocked cross-port reuse (`RETRY_TOKEN_REPLAYED`).
+
 ---
 
 ## 4. Limitations & Conclusion
-Current results represent single-run CPython userspace scheduling under a shared `RLock` on 4 vCPUs rather than kernel-bypass XDP/DPDK or C/Rust production stacks. Stage 4 will add 20-trial Student-$t$ 95% confidence intervals, multi-thread contention scaling, and an automated 8-invariant property-based security proof audit prior to tagging `v1.0.0`.
+While Stage 4a replaces microbenchmark point estimates with 20-trial bootstrap and Student-$t$ CIs, individual Stage 3 loss-recovery arms carry `n=32` handshakes per policy, shared cloud vCPUs produce rare preemption spikes under thread oversubscription, and measurements execute in userspace CPython rather than XDP/DPDK. Stage 4b will execute an automated 8-invariant property-based security audit and combined stress matrix prior to tagging `v1.0.0`.
 
-Combining RFC 9000 `1,200`-byte `Initial` floors, strict `3x` accounting, verified RFC 9001 AEAD/HP protection, `csprng` key-updating Retry rotation (`grace_epochs=1`), amplification-aware prefix rate limiting, post-AEAD token consumption, and `tuple_idempotent` tracking suppresses distributed valid-key floods to `0.00191x` and forged-AEAD floods to `0.00335x` (`retry_first_plus_rl`) or `0.00000x` (`aead_first_plus_rl`), blocks post-compromise epoch forgery and token-burn DoS, and maintains `96.88%-100.00%` completion across lossy, reordered, and duplicated UDP links.
+Combining RFC 9000 `1,200`-byte `Initial` floors, strict `3x` accounting, verified RFC 9001 AEAD/HP protection, `csprng` key-updating Retry rotation (`grace_epochs=1`), amplification-aware prefix rate limiting, post-AEAD token consumption, and `tuple_idempotent` tracking suppresses distributed valid-key floods to `0.00191x` and forged-AEAD floods to `0.00335x` (`retry_first_plus_rl`) or `0.00000x` (`aead_first_plus_rl`), blocks post-compromise epoch forgery and token-burn DoS, eliminates pooled false PTO blocks (`52/192` to `0/192`, `p_holm=8.10e-17`), and preserves `100%` of security invariants across `1-16` concurrent worker threads.

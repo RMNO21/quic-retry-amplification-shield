@@ -11,6 +11,7 @@
 \usepackage{pgfplots}
 \pgfplotsset{compat=1.18}
 \usetikzlibrary{positioning,arrows.meta,shapes.geometric}
+\input{generated_metrics.tex}
 
 \begin{document}
 
@@ -25,7 +26,7 @@ tondroraman83@gmail.com}
 \maketitle
 
 \begin{abstract}
-By replacing TCP's three-way handshake with UDP datagrams carrying TLS~1.3 cryptographic frames, QUIC (RFC~9000) exposes servers to asymmetric reflection amplification on unvalidated \texttt{Initial} packets, volumetric \texttt{Retry} exhaustion under distributed spoofing, replay of TLS~1.3 \texttt{0-RTT} early data, and off-path \texttt{1-RTT} connection-migration spoofing. Although RFC~9000 Section~8.1 caps unvalidated outbound responses at three times the inbound byte count, padding \texttt{Initial} packets to the mandatory 1,200-byte floor still permits a full 3.00x reflection factor whenever servers answer directly with certificate flights. We present \textbf{QUIC-Retry-Amplification-Shield}, a dual Red/Blue transport security engine implementing an RFC~9000 wire codec, full RFC~9001 packet and header protection (\texttt{AEAD\_AES\_128\_GCM}, \texttt{AEAD\_AES\_256\_GCM}, and \texttt{AEAD\_CHACHA20\_POLY1305}, verified byte-for-byte against RFC~9001 Appendix~A.1--A.5), \texttt{AES-128-GCM} Retry Integrity Tags, key-updating stateless Retry tokens with bounded grace rings and zeroized eviction, amplification-aware prefix rate limiting, a fail-closed \texttt{BLAKE2b} \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE}/\texttt{PATH\_RESPONSE} migration authentication. Across executed Stage~1--3 evaluations archived in raw JSON telemetry, stateless Retry reduced 400-packet spoofed \texttt{Initial} flood amplification from 5.760x (72.00x undersized) and 2.880x (\texttt{3x}-only) down to 0.091x, while checking RFC~9001 AEAD before \texttt{Retry} eliminated forged-AEAD reflection (0.0931x to 0.0000x) at 3.03x higher per-datagram drop latency (39.62~$\mu$s vs.\ 13.05~$\mu$s). Stage~3 evaluations on Linux \texttt{6.18.65} (\texttt{Xeon Platinum 8581C}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2) further show that amplification-aware \texttt{/24} rate limiting caps a 4,000-packet distributed valid-key flood at 9,180~B egress (0.00191x, 98.00\% dropped, 40/40 benign handshakes preserved) versus 462,076~B (0.09627x) unthrottled, and cuts forged-AEAD \texttt{Retry} egress by 96.4\% (112,460~B to 4,023~B). We also uncover and resolve two subtle protocol interactions: deferring single-use Retry consumption until after AEAD authentication prevents pre-AEAD token-burn DoS, while switching from \texttt{strict\_single\_use} to \texttt{tuple\_idempotent} Retry tracking lifts live UDP completion at 25\% loss from 78.12\% (20 false PTO drops) to 96.88\% (0 false drops) and sustains 32/32 handshakes at 50\% reordering and 20\% duplication with strictly 8/8 unique \texttt{0-RTT} accepts.
+By replacing TCP's three-way handshake with UDP datagrams carrying TLS~1.3 cryptographic frames, QUIC (RFC~9000) exposes servers to asymmetric reflection amplification on unvalidated \texttt{Initial} packets, volumetric \texttt{Retry} exhaustion under distributed spoofing, replay of TLS~1.3 \texttt{0-RTT} early data, and off-path \texttt{1-RTT} connection-migration spoofing. Although RFC~9000 Section~8.1 caps unvalidated outbound responses at three times the inbound byte count, padding \texttt{Initial} packets to the mandatory 1,200-byte floor still permits a full 3.00x reflection factor whenever servers answer directly with certificate flights. We present \textbf{QUIC-Retry-Amplification-Shield}, a dual Red/Blue transport security engine implementing an RFC~9000 wire codec, full RFC~9001 packet and header protection (\texttt{AEAD\_AES\_128\_GCM}, \texttt{AEAD\_AES\_256\_GCM}, and \texttt{AEAD\_CHACHA20\_POLY1305}, verified byte-for-byte against RFC~9001 Appendix~A.1--A.5), \texttt{AES-128-GCM} Retry Integrity Tags, key-updating stateless Retry tokens with bounded grace rings and zeroized eviction, amplification-aware prefix rate limiting, a fail-closed \texttt{BLAKE2b} \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE}/\texttt{PATH\_RESPONSE} migration authentication. Across executed Stage~1--4a evaluations archived in raw JSON telemetry, stateless Retry reduced 400-packet spoofed \texttt{Initial} flood amplification from 5.760x (72.00x undersized) and 2.880x (\texttt{3x}-only) down to 0.091x, while checking RFC~9001 AEAD before \texttt{Retry} eliminated forged-AEAD reflection (0.0931x to 0.0000x). Stage~3 evaluations on Linux \texttt{6.18.65} (\texttt{Xeon Platinum 8581C}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2) show that amplification-aware \texttt{/24} rate limiting caps a 4,000-packet distributed valid-key flood at \StageThreeDistRlBytes~B egress (\StageThreeDistRlAmp x, \StageThreeDistRlDropPct\% dropped, 40/40 benign handshakes preserved) versus \StageThreeDistNoRlBytes~B (\StageThreeDistNoRlAmp x) unthrottled, and cuts forged-AEAD \texttt{Retry} egress by 96.4\% (\StageThreeForgedNoRlBytes~B to \StageThreeForgedRlBytes~B). Deferring single-use Retry consumption until after AEAD authentication prevents pre-AEAD token-burn DoS, while \texttt{tuple\_idempotent} Retry tracking lifts live UDP completion at 25\% loss from \StageThreeStrictLossTwentyFivePct\% (\StageThreeStrictLossTwentyFiveBlocks{} false PTO blocks) to \StageThreeIdempLossTwentyFivePct\% (\StageThreeIdempLossTwentyFiveBlocks{} false blocks). Stage~4a \StageFourATrials-trial dispersion sweeps (\StageFourABootstrap{} bootstrap resamples) with Holm-Bonferroni nonparametric testing confirm AES-NI parity between \texttt{aes128\_gcm} and \texttt{aes256\_gcm} ($p_{\text{Holm}}=\StageFourAHypAesPairPHolm$), significant \texttt{csprng} rotation speedup (\StageFourACsprngRotMeanUs~$\mu$s vs.\ \StageFourAHkdfRotMeanUs~$\mu$s, $p_{\text{Holm}}=\text{\StageFourAHypRotModePHolm}$), pooled false-PTO elimination ($p_{\text{Holm}}=\text{\StageFourAHypPooledPtoPHolm}$), and full invariant preservation across 1--16 worker threads (\StageFourAThrAeadOneDps{} to \StageFourAThrAeadSixteenDps{}~dps, \StageFourAThrAeadOneAmp x attack amp.) plus barrier-synchronized 16-thread token replay races.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -37,13 +38,14 @@ Modern encrypted transport stacks increasingly run over UDP rather than TCP~\cit
 
 UDP eliminates the kernel-level three-way return-routability handshake that protects TCP servers (alongside SYN cookies~\cite{eddy2007syn}), exposing QUIC endpoints to reflection amplification abuse reminiscent of classic UDP DDoS protocols~\cite{rossow2014amp}. Field measurements by Nawrocki et al.~\cite{nawrocki2021quicsand} confirmed active QUIC \texttt{Initial} flooding events in Internet background radiation and observed limited deployment of \texttt{Retry} responses during early rollouts. Recent surveys and reviews~\cite{chatzoglou2023revisiting,joarder2024exploring,alasali2026quic} highlight that protocol conformance, implementation diversity~\cite{marx2020same,seemann2020interop}, token lifecycle management, and legitimate-client resilience under active floods remain difficult to balance simultaneously.
 
-This paper designs, implements, and empirically evaluates \textbf{QUIC-Retry-Amplification-Shield} across three incremental engineering stages. Every reported metric is derived directly from executed tests and raw JSON telemetry archived under \texttt{data/}. Our explicit contributions are:
+This paper designs, implements, and empirically evaluates \textbf{QUIC-Retry-Amplification-Shield} across four incremental milestones (Stages~1--4a). Every reported metric is derived directly from executed tests and raw JSON telemetry archived under \texttt{data/}, and headline figures are injected into \LaTeX{} directly from those JSON files via generated macros. Our explicit contributions are:
 \begin{enumerate}
     \item \textbf{RFC-Exact Wire \& Cryptographic Core:} A Python/OpenSSL~C engine implementing RFC~9000 framing and full RFC~9001 packet and header protection across \texttt{AES-128-GCM}, \texttt{AES-256-GCM}, and \texttt{ChaCha20-Poly1305}, verified byte-for-byte against RFC~9001 Appendix~A.1--A.5.
-    \item \textbf{AEAD-vs.-Retry Ordering Ablation:} Empirical quantification of the Pareto boundary between running Initial AEAD verification before \texttt{Retry} (0.0000x forged-AEAD egress, 39.62~$\mu$s drop latency) and issuing \texttt{Retry} before AEAD (0.0931x forged-AEAD egress, 13.05~$\mu$s drop latency).
+    \item \textbf{AEAD-vs.-Retry Ordering Ablation:} Empirical quantification of the Pareto boundary between running Initial AEAD verification before \texttt{Retry} (0.0000x forged-AEAD egress, \StageFourAAeadFirstDropMeanUs~$\mu$s \StageFourATrials-trial mean drop latency) and issuing \texttt{Retry} before AEAD (0.0931x forged-AEAD egress, \StageFourARetryFirstDropMeanUs~$\mu$s mean drop latency).
     \item \textbf{Key-Updating Stateless Retry Rotation:} A dual-mode epoch engine comparing deterministic \texttt{hkdf\_ratchet} (supporting KMS-free anycast fleet synchronization) against \texttt{csprng} rotation (blocking post-compromise future token forgery), paired with configurable grace rings, buffer zeroization, and automatic time/volume triggers.
     \item \textbf{Amplification-Aware Prefix Rate Limiting:} A bounded LRU token-bucket controller aggregating IPv4~\texttt{/24}, IPv6~\texttt{/48}, and \texttt{AF\_UNIX} namespaces that weights Retry egress cost by observed AEAD failure and Retry-conversion abuse signals, evaluated across distributed floods, shared-NAT collateral regimes, and live loopback sockets.
-    \item \textbf{Root-Cause Protocol Interaction Analysis:} Experimental discovery and mitigation of pre-AEAD Retry token-burn DoS (resolved via post-AEAD atomic commit) and loss-induced \texttt{strict\_single\_use} Retry PTO starvation (resolved via \texttt{tuple\_idempotent} tracking, lifting 25\%-loss completion from 78.12\% to 96.88\% with zero false drops).
+    \item \textbf{Root-Cause Protocol Interaction Analysis:} Experimental discovery and mitigation of pre-AEAD Retry token-burn DoS (resolved via post-AEAD atomic commit) and loss-induced \texttt{strict\_single\_use} Retry PTO starvation (resolved via \texttt{tuple\_idempotent} tracking, lifting 25\%-loss completion from \StageThreeStrictLossTwentyFivePct\% to \StageThreeIdempLossTwentyFivePct\% with zero false drops).
+    \item \textbf{Statistical Dispersion \& Contention Analysis:} Pure-stdlib \StageFourATrials-trial quantile dispersion with Student-$t$ and \StageFourABootstrap-resample percentile bootstrap 95\% CIs, Holm-Bonferroni Mann-Whitney~$U$ and exact Fisher tests, multi-thread shared-\texttt{RLock}/GIL contention sweeps ($w=1..16$), and barrier-synchronized \StageFourARaceThreads-thread concurrent Retry replay races.
 \end{enumerate}
 
 \section{Background \& Formal Threat Model}
@@ -138,9 +140,11 @@ Algorithm~\ref{alg:pipeline} specifies the complete \texttt{QuicDefenseEndpoint.
 \Require Datagram $D$ of length $L$, peer $(\text{ip}, \text{port})$, timestamp $t$
 \State Record inbound bytes $L$ in \texttt{AntiAmplificationLedger}
 \If{$D$ is Long Header \texttt{Initial} and $L < 1200$} \Comment{Gate 1}
-    \State \Return \texttt{DROP\_SILENT}(\texttt{INITIAL\_UNDERSIZED\_DROP})
+    \State \Return \texttt{DROP\_SILENT}(
+    \Statex \hspace{\algorithmicindent}\hspace{\algorithmicindent} \texttt{INITIAL\_UNDERSIZED\_DROP})
 \EndIf
-\State Parse $(\text{dcid}, \text{scid}, T, \text{off}_{\text{pn}}, \text{end})$ via \texttt{parse\_initial\_header\_bounds}
+\State $(\text{dcid}, \text{scid}, T, \text{off}_{\text{pn}}, \text{end}) \gets$
+\Statex \hspace{\algorithmicindent} \texttt{parse\_initial\_header\_bounds}($D$)
 \If{malformed or $\text{end} - \text{off}_{\text{pn}} < 20$} \Return \texttt{DROP\_SILENT} \EndIf
 \If{$T = \emptyset$ and $\neg \texttt{verify\_aead\_before\_retry}$}
     \State \Return \textsc{EmitRetry}($\text{ip}, \text{port}, \text{dcid}, \text{scid}, L, t$)
@@ -150,10 +154,11 @@ Algorithm~\ref{alg:pipeline} specifies the complete \texttt{QuicDefenseEndpoint.
     \Statex \hspace{\algorithmicindent}\hspace{\algorithmicindent} $\text{consume}=\text{false})$
     \If{$\neg ok$} \Return \texttt{DROP\_SILENT}($r$) \EndIf
 \EndIf
-\State Derive client Initial keys from \texttt{dcid}; unmask HP and open AEAD \Comment{Gate 3}
+\State Derive Initial keys from \texttt{dcid}; unmask HP, open AEAD \Comment{Gate 3}
 \If{reserved bits $\neq 0$ or \texttt{InvalidTag}}
     \State $\texttt{rate\_limiter.record\_aead\_failure}(\text{ip}, t)$
-    \State \Return \texttt{DROP\_SILENT}(\texttt{INITIAL\_AEAD\_AUTH\_FAILED})
+    \State \Return \texttt{DROP\_SILENT}(
+    \Statex \hspace{\algorithmicindent}\hspace{\algorithmicindent} \texttt{INITIAL\_AEAD\_AUTH\_FAILED})
 \EndIf
 \If{$T = \emptyset$}
     \State \Return \textsc{EmitRetry}($\text{ip}, \text{port}, \text{dcid}, \text{scid}, L, t$)
@@ -163,12 +168,13 @@ Algorithm~\ref{alg:pipeline} specifies the complete \texttt{QuicDefenseEndpoint.
     \State $(ok_c, r_c) \gets \texttt{mark\_consumed}(T, \mu.\text{ts}, t, \tau)$
     \If{$\neg ok_c$} \Return \texttt{DROP\_SILENT}($r_c$) \EndIf
 \EndIf
-\State Mark $(\text{ip}, \text{port})$ validated; register $\text{dcid}$; update RL conversion
-\State \Return \texttt{ACCEPT\_HANDSHAKE}(protected Server \texttt{Initial} flight)
+\State Mark $(\text{ip}, \text{port})$ validated; register $\text{dcid}$; update RL
+\State \Return \texttt{ACCEPT\_HANDSHAKE}(Server \texttt{Initial} flight)
 \Procedure{EmitRetry}{$\text{ip}, \text{port}, \text{dcid}, \text{scid}, L, t$}
     \State $L_R \gets 70 + |\text{ip}| + |\text{dcid}| + |\text{scid}| + 2|\text{RSCID}|$
-    \State \textbf{if} RL enabled and $\neg \texttt{allow\_retry}(\text{ip}, L_R, L, t)$ \textbf{then return} \texttt{DROP\_RATE\_LIMIT}
-    \State Mint token under active epoch (auto-rotate if due); encode \texttt{Retry} + tag
+    \State \textbf{if} RL on and $\neg \texttt{allow\_retry}(\text{ip}, L_R, L, t)$ \textbf{then}
+    \Statex \hspace{\algorithmicindent}\hspace{\algorithmicindent} \Return \texttt{DROP\_RATE\_LIMIT}
+    \State Mint token under active epoch; encode \texttt{Retry} + tag
     \State \textbf{if} $3\times$ ledger rejects $L_R$ \textbf{then return} \texttt{DROP\_AMP\_BUDGET}
     \State \Return \texttt{ISSUE\_RETRY}(compact \texttt{Retry} packet)
 \EndProcedure
@@ -192,16 +198,18 @@ By setting \texttt{consume\_replay=false} at Gate~2 and invoking \texttt{mark\_t
 Because \texttt{ConnectionMigrationGuard} never mutates \texttt{\_active\_paths[dcid]} until a 64-bit CSPRNG \texttt{PATH\_CHALLENGE} matches in constant time (\texttt{secrets.compare\_digest}), an off-path attacker lacking visibility on the candidate path guesses correctly with probability $2^{-64}$ per trial while being bounded by candidate-path \texttt{3x} accounting.
 
 \subsection{Implemented Deterministic \& Adversarial Verification}
-All 22/22 \texttt{pytest} cases pass in 2.36~s, covering RFC~9001 Appendix~A.1--A.5 exact byte vectors, packet-number reconstruction boundaries (RFC~9000 Appendix~A.3), short HP-sample rejection, all four AEAD mutation classes across three cipher suites, dual-node \texttt{hkdf\_ratchet} parity, time and volume auto-rotation, buffer zeroization, pre-AEAD token-burn resistance, \texttt{tuple\_idempotent} cross-port and altered-PN blocking, LRU prefix eviction, penalty escalation to $4.0\times$, live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP rate limiting, and mid-flight rotation recovery.
+All 26/26 \texttt{pytest} cases pass, covering RFC~9001 Appendix~A.1--A.5 exact byte vectors, packet-number reconstruction boundaries (RFC~9000 Appendix~A.3), short HP-sample rejection, all four AEAD mutation classes across three cipher suites, dual-node \texttt{hkdf\_ratchet} parity, time and volume auto-rotation, buffer zeroization, pre-AEAD token-burn resistance, \texttt{tuple\_idempotent} cross-port and altered-PN blocking, LRU prefix eviction, penalty escalation to $4.0\times$, live \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP rate limiting, mid-flight rotation recovery, exact statistical helper verification, multi-thread contention invariants, and a barrier-synchronized \StageFourARaceThreads-thread concurrent Retry replay race (strictly \StageFourARaceStrictAcc/\StageFourARaceThreads{} accepted under \texttt{strict\_single\_use}, \StageFourARaceIdempAcc/\StageFourARaceThreads{} same-tuple accepted under \texttt{tuple\_idempotent}, and 0 cross-port hijacks accepted in either mode). A full automated 8-invariant randomized property audit is scheduled for Stage~4b.
 
 \section{Implementation \& Experimental Setup}
-All live network harnesses enforce strict host isolation via \texttt{assert\_isolated\_loopback} (permitting only \texttt{127.0.0.0/8} and \texttt{::1}) or private mode-\texttt{0700} \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} directories (\texttt{/tmp/qr\_*}) removed deterministically on shutdown. Default host interfaces, routing tables, and \texttt{/etc/resolv.conf} remain untouched. Synthetic attacker and benign IP prefixes use RFC~5737 documentation blocks (\texttt{192.0.2.0/24}, \texttt{198.51.100.0/24}, \texttt{203.0.113.0/24})~\cite{arkko2010testnet}.
+All live network harnesses enforce strict host isolation via \texttt{assert\_isolated\_loopback} (permitting only \texttt{127.0.0.0/8} and \texttt{::1}) or private mode-\texttt{0700} \texttt{AF\_UNIX} \texttt{SOCK\_DGRAM} directories (\texttt{/tmp/qr\_*}) removed deterministically on shutdown. Default host interfaces, routing tables, and \texttt{/etc/resolv.conf} remain untouched. Synthetic attacker and benign IP prefixes use RFC~5737 documentation blocks (\texttt{192.0.2.0/24}, \texttt{198.51.100.0/24}, \texttt{203.0.113.0/24})~\cite{arkko2010testnet} alongside RFC~2544 benchmark prefixes (\texttt{198.18.0.0/15} for isolated multi-thread flood and benign client subnets).
 
 In Linux production deployments, similar isolation can be constructed with \texttt{ip netns}, \texttt{veth} pairs, and \texttt{tc netem}; in our cloud evaluation environment, \texttt{NetworkImpairmentProxy} provides deterministic seeded Gaussian delay/jitter, random packet loss, reordering, and duplication purely in userspace over \texttt{127.0.0.1} UDP without requiring root \texttt{CAP\_NET\_ADMIN} privileges.
 
-\textbf{Hardware/Software Environments:} Stage~1 executed on Linux \texttt{7.0.0-44-generic} (Python~3.14.4, OpenSSL~C). Stages~2 and~3 executed on Linux \texttt{6.18.65} (\texttt{INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2). Raw JSON telemetry is archived in \texttt{data/stage2\_results.json} and \texttt{data/stage3\_results.json}.
+\textbf{Hardware/Software Environments:} Stage~1 executed on Linux \texttt{7.0.0-44-generic} (Python~3.14.4, OpenSSL~C). Stages~2, 3, and~4a executed on Linux \texttt{6.18.65} (\texttt{INTEL(R) XEON(R) PLATINUM 8581C CPU @ 2.10GHz}, 4~vCPU, Python~3.12.16, \texttt{cryptography}~50.0.2). Raw JSON telemetry is archived in \texttt{data/stage2\_results.json}, \texttt{data/stage3\_results.json}, and \texttt{data/stage4a\_results.json}.
 
-\textbf{CPython GIL vs.\ C/Rust/DPDK Note:} Cryptographic primitives (\texttt{AES-GCM}, \texttt{ChaCha20-Poly1305}, \texttt{AES-ECB}, \texttt{HKDF-SHA256}, \texttt{BLAKE2b}) execute inside OpenSSL~C, while wire parsing, token-bucket updates, and \texttt{selectors.DefaultSelector} loops execute in CPython under a shared \texttt{RLock} and the GIL. Absolute microsecond latencies and \texttt{hs/s} throughput therefore reflect userspace reference performance rather than kernel-bypass XDP/DPDK or DPU-offloaded~\cite{wu2026turboretry} C/Rust production stacks; relative ratios (amplification factors, drop percentages, ordering trade-offs, and recovery rates) transfer directly across implementations.
+\textbf{Statistical Methodology:} Stage~4a executes \StageFourATrials{} independent trials of \StageFourASamplesPerTrial{} post-warmup samples (\StageFourAWarmup{} warmup iterations, fixed RNG seed \texttt{20261229}). All inferential routines reside in pure Python stdlib (\texttt{stage4a\_dispersion.py}): exact two-sided 95\% Student-$t$ critical values ($t_{0.975,19}=2.0930$), \StageFourABootstrap-resample percentile bootstrap 95\% CIs on trial means and medians, R~type-7 linear-interpolated quantiles ($P_{25}/P_{50}/P_{75}/P_{95}/P_{99}$, IQR, CV), two-sided tie-corrected Mann-Whitney~$U$ tests with Cliff's~$\delta$ effect sizes, exact hypergeometric two-sided Fisher's exact tests (with Haldane-Anscombe $+0.5$ odds-ratio adjustment when any cell equals zero), and Holm-Bonferroni step-down family-wise error correction across all 11 comparisons.
+
+\textbf{CPython GIL vs.\ C/Rust/DPDK Note:} Cryptographic primitives (\texttt{AES-GCM}, \texttt{ChaCha20-Poly1305}, \texttt{AES-ECB}, \texttt{HKDF-SHA256}, \texttt{BLAKE2b}) execute inside OpenSSL~C, while wire parsing, token-bucket updates, and \texttt{selectors.DefaultSelector} loops execute in CPython under fine-grained \texttt{RLock}s and the GIL. Absolute microsecond latencies and \texttt{dps} throughput therefore reflect userspace reference performance rather than kernel-bypass XDP/DPDK or DPU-offloaded~\cite{wu2026turboretry} C/Rust production stacks; relative ratios (amplification factors, drop percentages, ordering trade-offs, and recovery rates) transfer directly across implementations.
 
 \section{Empirical Evaluation}
 
@@ -346,12 +354,103 @@ Fig.~\ref{fig:loss_recovery} reveals an instructive protocol interaction when en
 
 Fig.~\ref{fig:jitter} evaluates \texttt{tuple\_idempotent} under escalating reordering and duplication (0/0 up to 50\% reorder / 20\% dup, 4\% baseline loss). All five regimes completed 32/32 (100.00\%) handshakes with zero Retry replay false drops and strictly 8/8 unique server \texttt{0-RTT} accepts (90 reordered and 39 duplicated packets at 50/20; P50 17.00~ms, P99 98.62~ms).
 
+\subsection{Stage 4a 20-Trial Quantile Dispersion, Hypothesis Tests \& Multi-Thread Contention}
+Table~\ref{tab:stage4a_dispersion} and Fig.~\ref{fig:dispersion} report \StageFourATrials-trial post-warmup latency dispersion across 16 operations (\StageFourASamplesPerTrial{} samples/trial, \StageFourAWarmup{} warmup, \StageFourABootstrap{} bootstrap resamples). On this AES-NI-capable \texttt{Xeon Platinum 8581C}, \texttt{aes128\_gcm} and \texttt{aes256\_gcm} \texttt{protect\_initial\_1200b} are virtually identical (\StageFourAAesOneTwoEightProtMeanUs~$\mu$s vs.\ \StageFourAAesTwoFiveSixProtMeanUs~$\mu$s), whereas \texttt{chacha20\_poly1305} runs 32.9\% slower on seal (\StageFourAChachaProtMeanUs~$\mu$s) and 29.4\% slower on open (\StageFourAChachaUnprotMeanUs~$\mu$s vs.\ \StageFourAAesOneTwoEightUnprotMeanUs~$\mu$s). Notably, occasional cloud vCPU preemption spikes inflate parametric CV on \texttt{retry\_token\_verify\_idemp} (CV 4.091) and \texttt{chacha20\_poly1305} \texttt{unprotect\_initial\_1200b} (CV 2.140), while medians and IQRs stay narrow (6.75~$\mu$s / 0.28~$\mu$s and 17.75~$\mu$s / 1.16~$\mu$s). This gap demonstrates why nonparametric quantiles and bootstrap CIs provide far more stable estimates than mean$\pm$SD alone.
+
+\begin{table*}[t]
+\caption{Stage 4a 20-Trial Latency Dispersion (200 Samples/Trial, 50 Warmup, 10,000 Bootstrap Resamples)}
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llcccccc}
+\toprule
+\textbf{Operation} & \textbf{Suite / Variant} & \textbf{Mean [Boot 95\% CI] ($\mu$s)} & \textbf{Student-$t$ 95\% CI ($\mu$s)} & \textbf{P50 (IQR) ($\mu$s)} & \textbf{P99 ($\mu$s)} & \textbf{CV} & \textbf{ops/s} \\
+\midrule
+\texttt{retry\_tag\_verify} & \texttt{aes128\_gcm} & 1.16 [1.14, 1.20] & [1.13, 1.20] & 1.11 (0.04) & 1.56 & 0.724 & 860,095.2 \\
+\texttt{zero\_rtt\_strike\_check} & \texttt{blake2b\_16b} & 1.36 [1.30, 1.43] & [1.29, 1.43] & 1.20 (0.07) & 3.36 & 1.719 & 736,019.9 \\
+\texttt{retry\_token\_issue} & \texttt{aes256\_gcm\_csprng} & 3.75 [3.71, 3.79] & [3.71, 3.79] & 3.57 (0.11) & 8.87 & 0.443 & 266,510.2 \\
+\texttt{retry\_token\_rotate} & \texttt{csprng} & 4.20 [4.15, 4.25] & [4.15, 4.25] & 3.95 (0.15) & 10.03 & 0.413 & 238,255.8 \\
+\texttt{retry\_token\_rotate} & \texttt{hkdf\_ratchet} & 7.32 [7.16, 7.50] & [7.14, 7.51] & 6.67 (0.23) & 25.44 & 0.706 & 136,596.5 \\
+\texttt{retry\_token\_verify\_idemp} & \texttt{aes256\_gcm\_csprng} & 8.27 [7.49, 9.47] & [7.10, 9.44] & 6.75 (0.28) & 29.54 & 4.091 & 120,941.1 \\
+\texttt{rate\_limit\_allow\_check} & \texttt{prefix\_24\_lru} & 11.20 [11.13, 11.29] & [11.12, 11.29] & 10.56 (0.36) & 31.59 & 0.285 & 89,251.8 \\
+\texttt{protect\_initial\_1200b} & \texttt{aes128\_gcm} & 12.38 [12.19, 12.61] & [12.17, 12.60] & 11.40 (0.38) & 37.28 & 0.417 & 80,755.7 \\
+\texttt{protect\_initial\_1200b} & \texttt{aes256\_gcm} & 12.39 [12.29, 12.49] & [12.28, 12.50] & 11.53 (0.34) & 35.05 & 0.304 & 80,704.6 \\
+\texttt{forged\_aead\_drop} & \texttt{retry\_before\_aead} & 14.22 [14.02, 14.50] & [13.97, 14.48] & 13.16 (0.67) & 37.66 & 0.490 & 70,338.3 \\
+\texttt{unprotect\_initial\_1200b} & \texttt{aes128\_gcm} & 15.91 [15.75, 16.09] & [15.73, 16.09] & 14.84 (0.67) & 41.30 & 0.271 & 62,843.3 \\
+\texttt{unprotect\_initial\_1200b} & \texttt{aes256\_gcm} & 15.93 [15.81, 16.06] & [15.79, 16.06] & 14.89 (0.57) & 41.98 & 0.281 & 62,758.6 \\
+\texttt{protect\_initial\_1200b} & \texttt{chacha20\_poly1305} & 16.45 [16.24, 16.66] & [16.22, 16.67] & 14.76 (1.09) & 49.45 & 0.409 & 60,781.6 \\
+\texttt{unprotect\_initial\_1200b} & \texttt{chacha20\_poly1305} & 20.59 [19.50, 22.03] & [19.19, 21.99] & 17.75 (1.16) & 52.68 & 2.140 & 48,559.1 \\
+\texttt{derive\_initial\_keys} & \texttt{aes128\_gcm} & 24.00 [23.81, 24.19] & [23.79, 24.20] & 22.78 (0.85) & 50.57 & 0.229 & 41,663.0 \\
+\texttt{forged\_aead\_drop} & \texttt{aead\_before\_retry} & 50.04 [49.45, 50.67] & [49.40, 50.69] & 46.76 (4.86) & 87.95 & 0.221 & 19,985.0 \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:stage4a_dispersion}
+\end{center}
+\end{table*}
+
+Table~\ref{tab:stage4a_hypothesis} presents the Holm-Bonferroni-adjusted 11-comparison hypothesis-testing family combining 20-trial Mann-Whitney~$U$ latency tests and two-sided exact Fisher tests over Stage~3 binary outcomes. All five latency separations match architectural expectations: \texttt{aes128\_gcm} beats \texttt{chacha20\_poly1305} on every single trial pair ($\delta=-1.0$, $p_{\text{Holm}}=\text{\StageFourAHypAesChaChaPHolm}$), \texttt{csprng} beats \texttt{hkdf\_ratchet} rotation by 42.6\% ($\delta=-1.0$, $p_{\text{Holm}}=\text{\StageFourAHypRotModePHolm}$), and \texttt{aead\_before\_retry} forged drop incurs 3.52$\times$ higher latency than \texttt{retry\_before\_aead} ($\delta=1.0$), while \texttt{aes128\_gcm} vs.\ \texttt{aes256\_gcm} shows no significant difference ($p_{\text{Holm}}=\StageFourAHypAesPairPHolm$). On Stage~3 reliability slices, two individual $n=32$ loss points (\texttt{loss\_15pct}: $p=\StageFourAHypLossFifteenP$, $p_{\text{Holm}}=\StageFourAHypLossFifteenPHolm$; \texttt{loss\_25pct}: $p=\StageFourAHypLossTwentyFiveP$, $p_{\text{Holm}}=\StageFourAHypLossTwentyFivePHolm$) lie marginally above $\alpha=0.05$ after family-wise correction due to modest sample size per arm, yet pooling false PTO blocks across all six loss profiles (52/192 vs.\ 0/192) yields overwhelming significance ($p_{\text{Holm}}=\text{\StageFourAHypPooledPtoPHolm}$, $\text{OR}=143.86$). For the 4,000-packet distributed flood drop rate (3,920/4,000 vs.\ 0/4,000), the exact hypergeometric $p$-value underflows IEEE-754 float64 ($p < 10^{-300}$).
+
+\begin{table*}[t]
+\caption{Holm-Bonferroni-Adjusted Nonparametric Hypothesis Tests (Stage 4a 20-Trial Means \& Stage 3 Outcomes)}
+\begin{center}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{llccccc}
+\toprule
+\textbf{Comparison} & \textbf{Test} & \textbf{Statistic} & \textbf{Raw $p$} & \textbf{$p_{\text{Holm}}$} & \textbf{Effect Size} & \textbf{$\alpha=0.05$} \\
+\midrule
+\texttt{aes128} vs.\ \texttt{chacha20} (\texttt{protect\_initial}) & Mann-Whitney $U$ & $U=0.000$ & $6.80\times10^{-8}$ & $4.75\times10^{-7}$ & $\delta=-1.000$ & Sig. \\
+\texttt{aes128} vs.\ \texttt{chacha20} (\texttt{unprotect\_initial}) & Mann-Whitney $U$ & $U=0.000$ & $6.80\times10^{-8}$ & $4.75\times10^{-7}$ & $\delta=-1.000$ & Sig. \\
+\texttt{aes128} vs.\ \texttt{aes256} (\texttt{protect\_initial}) & Mann-Whitney $U$ & $U=165.000$ & $0.3507$ & $0.3507$ & $\delta=-0.175$ & n.s. \\
+\texttt{csprng} vs.\ \texttt{hkdf} (\texttt{retry\_token\_rotate}) & Mann-Whitney $U$ & $U=0.000$ & $6.79\times10^{-8}$ & $4.75\times10^{-7}$ & $\delta=-1.000$ & Sig. \\
+\texttt{aead\_first} vs.\ \texttt{retry\_first} (\texttt{forged\_drop}) & Mann-Whitney $U$ & $U=0.000$ & $6.80\times10^{-8}$ & $4.75\times10^{-7}$ & $\delta=+1.000$ & Sig. \\
+\midrule
+\texttt{hkdf} vs.\ \texttt{csprng} epoch-2 forgery (25 vs.\ 0 / 25) & Fisher exact & OR$=2{,}601.0$ & $1.58\times10^{-14}$ & $1.42\times10^{-13}$ & OR$_{\text{HA}}=2{,}601.0$ & Sig. \\
+\texttt{grace=1} vs.\ \texttt{grace=0} survival (16 vs.\ 0 / 16) & Fisher exact & OR$=1{,}089.0$ & $3.33\times10^{-9}$ & $2.66\times10^{-8}$ & OR$_{\text{HA}}=1{,}089.0$ & Sig. \\
+\texttt{idemp.} vs.\ \texttt{strict} \texttt{loss\_15pct} (32 vs.\ 27 / 32) & Fisher exact & OR$=13.00$ & $0.0528$ & $0.1585$ & OR$_{\text{HA}}=13.00$ & n.s. \\
+\texttt{idemp.} vs.\ \texttt{strict} \texttt{loss\_25pct} (31 vs.\ 25 / 32) & Fisher exact & OR$=8.68$ & $0.0534$ & $0.1585$ & OR$=8.68$ & n.s. \\
+\texttt{strict} vs.\ \texttt{idemp.} pooled PTO blocks (52 vs.\ 0 / 192) & Fisher exact & OR$=143.86$ & $8.10\times10^{-18}$ & $8.10\times10^{-17}$ & OR$_{\text{HA}}=143.86$ & Sig. \\
+\texttt{amp\_rl} vs.\ \texttt{no\_rl} 4k drops (3,920 vs.\ 0 / 4,000) & Fisher exact & OR$=389{,}663.6$ & $<10^{-300}$ & $<10^{-300}$ & OR$_{\text{HA}}=389{,}663.6$ & Sig. \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:stage4a_hypothesis}
+\end{center}
+\end{table*}
+
+Table~\ref{tab:stage4a_contention} and Fig.~\ref{fig:contention} quantify shared-\texttt{RLock}/GIL contention across $w \in \{1,2,4,8,16\}$ threads handling 800 valid-key probes, 800 forged-AEAD probes, 160 full legitimate handshakes (on distinct RFC~2544 \texttt{/24} prefixes), and 160 \texttt{0-RTT} datagrams (80 unique tickets sent twice). Every thread count preserves 100\% of security invariants: 160/160 benign completions, 80/80 unique \texttt{0-RTT} accepts, 80/80 replay rejections, 800/800 forged-AEAD failures under \texttt{aead\_plus\_amp\_rl} (\StageFourAThrAeadOneAmp x attack amp.), and 1,540 RL drops under \texttt{retry\_first\_plus\_rl} (\StageFourAThrRetryOneAmp x attack amp.). However, single-process multithreading degrades throughput due to CPython GIL and shared-lock serialization: \texttt{aead\_plus\_amp\_rl} drops 28.7\% (\StageFourAThrAeadOneDps{} to \StageFourAThrAeadSixteenDps{}~dps) and \texttt{retry\_first\_plus\_rl} drops 36.8\% (\StageFourAThrRetryOneDps{} to \StageFourAThrRetrySixteenDps{}~dps), while medians stay nearly constant (\StageFourAThrAeadOnePFiftyUs{}--\StageFourAThrAeadSixteenPFiftyUs~$\mu$s and \StageFourAThrRetryOnePFiftyUs{}--\StageFourAThrRetrySixteenPFiftyUs~$\mu$s). Oversubscribing 8 threads across 4~vCPUs triggers transient multi-millisecond preemption tails (15.66~ms P99, \StageFourAThrAeadEightTail x on AEAD-first), confirming that multi-core QUIC servers should shard independent processes per core via \texttt{SO\_REUSEPORT} rather than sharing a single CPython lock across threads.
+
+\begin{table}[htbp]
+\caption{Stage 4a Multi-Thread Shared-\texttt{RLock}/GIL Contention Sweep (4~vCPU)}
+\begin{center}
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lcccccc}
+\toprule
+\textbf{Policy} & $w$ & \textbf{dps} & \textbf{Mean / P50 / P99 ($\mu$s)} & \textbf{P99/P50} & \textbf{Legit / 0-RTT} & \textbf{Amp.} \\
+\midrule
+\texttt{aead+rl} & 1 & 11,534.6 & 73.6 / 67.8 / 164.9 & 2.43x & 160 / 80:80 & 0.00237x \\
+\texttt{aead+rl} & 2 & 8,571.6 & 202.8 / 69.2 / 308.6 & 4.46x & 160 / 80:80 & 0.00237x \\
+\texttt{aead+rl} & 4 & 8,897.8 & 359.6 / 66.0 / 298.4 & 4.53x & 160 / 80:80 & 0.00237x \\
+\texttt{aead+rl} & 8 & 8,421.4 & 522.7 / 68.6 / 15,662.9 & 228.19x & 160 / 80:80 & 0.00237x \\
+\texttt{aead+rl} & 16 & 8,226.0 & 509.1 / 70.0 / 356.9 & 5.10x & 160 / 80:80 & 0.00237x \\
+\midrule
+\texttt{retry+rl} & 1 & 22,239.6 & 32.3 / 17.5 / 158.6 & 9.05x & 160 / 80:80 & 0.00357x \\
+\texttt{retry+rl} & 2 & 15,061.1 & 102.6 / 19.6 / 225.2 & 11.49x & 160 / 80:80 & 0.00356x \\
+\texttt{retry+rl} & 4 & 14,634.4 & 217.3 / 18.8 / 462.8 & 24.56x & 160 / 80:80 & 0.00357x \\
+\texttt{retry+rl} & 8 & 12,719.5 & 325.5 / 18.9 / 976.6 & 51.67x & 160 / 80:80 & 0.00357x \\
+\texttt{retry+rl} & 16 & 14,066.0 & 264.1 / 19.1 / 339.7 & 17.80x & 160 / 80:80 & 0.00357x \\
+\bottomrule
+\end{tabular}
+}
+\label{tab:stage4a_contention}
+\end{center}
+\end{table}
+
 \section{Discussion, Deployment, Limitations \& Threats to Validity}
-\textbf{Deployment Guidance:} Operators running stateless anycast fleets with periodic secret resynchronization should adopt \texttt{csprng} rotation with \texttt{grace\_epochs=1}; operators constrained to zero-RPC startup coordination may use \texttt{hkdf\_ratchet} while treating single-node key compromise as invalidating the entire epoch chain. Deployments facing large forged-AEAD floods can choose \texttt{retry\_first\_plus\_rl} (0.00335x egress, 19.40~$\mu$s) to protect server CPU, reserving \texttt{aead\_before\_retry} (0.00000x egress, 74.89~$\mu$s) for bandwidth-constrained edges. Finally, Retry anti-replay caches should prefer \texttt{tuple\_idempotent} over \texttt{strict\_single\_use} to avoid turning moderate packet loss into self-inflicted handshake failure.
+\textbf{Deployment Guidance:} Operators running stateless anycast fleets with periodic secret resynchronization should adopt \texttt{csprng} rotation with \texttt{grace\_epochs=1}; operators constrained to zero-RPC startup coordination may use \texttt{hkdf\_ratchet} while treating single-node key compromise as invalidating the entire epoch chain. Deployments facing large forged-AEAD floods can choose \texttt{retry\_first\_plus\_rl} (0.00335x egress, 19.40~$\mu$s) to protect server CPU, reserving \texttt{aead\_before\_retry} (0.00000x egress, 74.89~$\mu$s) for bandwidth-constrained edges. Retry anti-replay caches should prefer \texttt{tuple\_idempotent} over \texttt{strict\_single\_use} to avoid turning moderate packet loss into self-inflicted handshake failure. Finally, because Stage~4a confirms throughput regression under single-process CPython threading, production deployments should run one event loop per core via \texttt{SO\_REUSEPORT} sharing stateless epoch keys (or a C/Rust/DPDK dataplane).
 
 \textbf{Limitations \& Threats to Validity:}
 \begin{enumerate}
-    \item \textbf{Single-Run Dispersion:} Stage~2 and Stage~3 timings reflect single-run point estimates on 4~shared cloud vCPUs (visible in occasional scheduling spikes such as \texttt{loss\_15pct} P99 492.30~ms or \texttt{reord\_00\_dup\_00} P99 86.30~ms). Stage~4 will add 20-trial Student-$t$ 95\% confidence intervals, IQR/CV dispersion, and multi-thread \texttt{RLock} contention scaling.
+    \item \textbf{Single-Run Stage 2--3 Loss Slices \& Cloud Preemption:} While Stage~4a replaces microbenchmark point estimates with \StageFourATrials-trial bootstrap and Student-$t$ CIs, individual Stage~3 loss-recovery arms carry $n=32$ handshakes per policy (yielding $p_{\text{Holm}}=0.1585$ at 15\% and 25\% loss despite overwhelming pooled significance) and 4 shared cloud vCPUs introduce occasional multi-millisecond preemption spikes under thread oversubscription (e.g., 15.66~ms P99 at $w=8$). Stage~4b will execute an automated 8-invariant property-based audit and combined adversarial stress matrix.
     \item \textbf{Userspace Simulation Scope:} Measurements use isolated \texttt{127.0.0.1}/\texttt{127.0.0.2} UDP and \texttt{AF\_UNIX} sockets plus userspace impairment relaying rather than WAN RTT distributions, real middlebox NAT rebindings, or kernel-bypass XDP/DPDK packet rings.
     \item \textbf{Partial TLS~1.3 State Machine:} While RFC~9001 \texttt{Initial}, \texttt{Retry}, and Short Header AEAD/HP match Appendix~A.1--A.5 byte-for-byte, the server flight models a padded \texttt{Initial} response without full X.509 certificate chains, \texttt{NEW\_TOKEN} issuance, or TLS~1.3 \texttt{Handshake} key updates.
     \item \textbf{Memory Zeroization in CPython:} Evicted token keys stored inside mutable \texttt{bytearray} slots are overwritten with zeros, but transient immutable \texttt{bytes} copies passed into \texttt{cryptography} bindings remain subject to CPython garbage collection rather than \texttt{mlock}/\texttt{explicit\_bzero}.
@@ -359,7 +458,7 @@ Fig.~\ref{fig:jitter} evaluates \texttt{tuple\_idempotent} under escalating reor
 \end{enumerate}
 
 \section{Conclusion}
-\textbf{QUIC-Retry-Amplification-Shield} integrates RFC~9000 wire framing, verified RFC~9001 AEAD and header protection, key-updating stateless Retry tokens, amplification-aware prefix rate limiting, a fail-closed \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE} migration guards. Across executed benchmarks, layered enforcement cuts mixed-flood amplification from 5.760x (72.00x undersized) to 0.0467x (\texttt{aead\_before\_retry}) and clamps distributed 4,000-packet valid-key floods to 0.00191x (98.00\% dropped, 40/40 benign preserved) and forged-AEAD floods to 0.00335x (\texttt{retry\_first\_plus\_rl}) or 0.00000x (\texttt{aead\_first\_plus\_rl}). \texttt{csprng} rotation with \texttt{grace\_epochs=1} eliminates mid-flight rotation drops (0/16 to 16/16) while blocking post-compromise epoch forgery (0/25), post-AEAD commit defeats token-burn DoS, and \texttt{tuple\_idempotent} tracking restores 96.88\%--100.00\% handshake completion across 0\%--25\% loss and 50\% reordering / 20\% duplication. Stage~4 will complete 20-trial quantile dispersion, multi-thread contention scaling, and an automated 8-invariant property-based security audit prior to v1.0.0 release.
+\textbf{QUIC-Retry-Amplification-Shield} integrates RFC~9000 wire framing, verified RFC~9001 AEAD and header protection, key-updating stateless Retry tokens, amplification-aware prefix rate limiting, a fail-closed \texttt{0-RTT} strike register, and \texttt{PATH\_CHALLENGE} migration guards. Across executed benchmarks, layered enforcement cuts mixed-flood amplification from 5.760x (72.00x undersized) to 0.0467x (\texttt{aead\_before\_retry}) and clamps distributed 4,000-packet valid-key floods to \StageThreeDistRlAmp x (\StageThreeDistRlDropPct\% dropped, 40/40 benign preserved) and forged-AEAD floods to 0.00335x (\texttt{retry\_first\_plus\_rl}) or 0.00000x (\texttt{aead\_first\_plus\_rl}). \texttt{csprng} rotation with \texttt{grace\_epochs=1} eliminates mid-flight rotation drops (0/16 to 16/16, $p_{\text{Holm}}=2.66\times10^{-8}$) while blocking post-compromise epoch forgery (0/25, $p_{\text{Holm}}=1.42\times10^{-13}$), post-AEAD commit defeats token-burn DoS, and \texttt{tuple\_idempotent} tracking eliminates pooled false PTO blocks (52/192 to 0/192, $p_{\text{Holm}}=\text{\StageFourAHypPooledPtoPHolm}$). Stage~4a \StageFourATrials-trial dispersion and $w=1..16$ contention sweeps quantify AES-NI equivalence between \texttt{aes128\_gcm} and \texttt{aes256\_gcm}, confirm \texttt{csprng} rotation speed, verify atomic concurrency under \StageFourARaceThreads-thread token replay races, and motivate shard-per-core deployment. Stage~4b will complete the automated 8-invariant property-based security audit and combined stress matrix prior to v1.0.0 release.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

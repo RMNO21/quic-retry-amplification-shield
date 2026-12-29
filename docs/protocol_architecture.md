@@ -34,6 +34,7 @@ QUIC (RFC 9000) transports TLS 1.3 (RFC 9001) directly over UDP. Without return-
 5. **Gate 5 (Fail-Closed 0-RTT Strike Register)**: Records 16-byte `BLAKE2b` digests in a bounded, epoch-pruned `OrderedDict`, rejecting replays and failing closed on saturation.
 6. **Gate 6 (Path-Challenge Migration Guard, RFC 9000 Sec. 8.2)**: Holds existing validated paths until a matching `PATH_RESPONSE` answers a 64-bit CSPRNG `PATH_CHALLENGE` under `secrets.compare_digest`.
 
-## Isolated Harnesses (`quic_adversary.py`, `multi_client_harness.py`, `stage3_evaluators.py`)
+## Isolated Harnesses (`quic_adversary.py`, `multi_client_harness.py`, `stage3_evaluators.py`, `stage4a_dispersion.py`)
 - `assert_isolated_loopback` restricts UDP binds to `127.0.0.0/8` or `::1`; `AF_UNIX` uses private mode-`0700` `/tmp/qr_*` directories cleaned up on shutdown. Default host interfaces and `/etc/resolv.conf` are never modified.
 - `TokenRotationSweepEvaluator`, `RateLimitingEvaluationHarness`, and `LossReorderRecoverySweepEvaluator` produce deterministic raw JSON telemetry under `data/stage3_results.json`.
+- `QuicDispersionAndScalingAnalyzer` (`stage4a_dispersion.py`) provides pure-stdlib 20-trial quantile dispersion (`P25/P50/P75/P95/P99`, IQR, CV, Student-$t$ and 10,000-resample percentile bootstrap 95% CIs), tie-corrected Mann-Whitney U and two-sided exact Fisher tests with Holm-Bonferroni correction, `w=1..16` shared-`RLock`/GIL contention sweeps across RFC 5737 / RFC 2544 prefixes, and barrier-synchronized 16-thread Retry token replay races archived in `data/stage4a_results.json`.

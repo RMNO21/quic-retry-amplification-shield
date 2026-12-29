@@ -169,3 +169,76 @@ class QuicDefenseConfig:
     short_dcid_len: int = 8
     server_initial_secret_hex: Optional[str] = None
     extra_metadata: Dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class QuantileVarianceSummary:
+    """20-trial quantile dispersion and parametric/bootstrap 95% CI summary."""
+
+    operation: str
+    suite: str
+    trials: int
+    samples_per_trial: int
+    warmup_samples: int
+    mean_us: float
+    std_us: float
+    trial_std_us: float
+    cv: float
+    trial_cv: float
+    ci95_t_low_us: float
+    ci95_t_high_us: float
+    ci95_boot_low_us: float
+    ci95_boot_high_us: float
+    ci95_boot_median_low_us: float
+    ci95_boot_median_high_us: float
+    p25_us: float
+    p50_us: float
+    p75_us: float
+    iqr_us: float
+    p95_us: float
+    p99_us: float
+    tail_ratio_p99_p50: float
+    throughput_ops_s: float
+
+
+@dataclass(frozen=True)
+class HypothesisTestResult:
+    """Nonparametric hypothesis test outcome with effect size and Holm-Bonferroni adjustment."""
+
+    comparison: str
+    test_name: str
+    statistic: float
+    p_value: float
+    p_holm: float
+    effect_size_name: str
+    effect_size: float
+    n_a: int
+    n_b: int
+    significant_alpha_005: bool
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class ThreadContentionPoint:
+    """Multi-thread shared-RLock/GIL contention scaling point on QuicDefenseEndpoint."""
+
+    policy: str
+    workers: int
+    total_datagrams: int
+    attack_datagrams: int
+    legit_handshakes: int
+    wall_ms: float
+    throughput_dps: float
+    mean_us: float
+    p50_us: float
+    p95_us: float
+    p99_us: float
+    tail_ratio_p99_p50: float
+    forged_aead_dropped: int
+    rate_limit_dropped: int
+    legit_completed: int
+    zero_rtt_accepted: int
+    zero_rtt_replays_blocked: int
+    attack_out_bytes: int
+    attack_amp_factor: float
+
