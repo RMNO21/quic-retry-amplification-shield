@@ -274,11 +274,23 @@ class ZeroRttStrikeRegister:
 class ConnectionMigrationGuard:
     """RFC 9000 Section 8.2 PATH_CHALLENGE/PATH_RESPONSE migration authenticator."""
 
-    def __init__(self, challenge_ttl_s: float = 5.0) -> None:
+    def __init__(self, challenge_ttl_s: float = 5.0, max_pending: int = 16384) -> None:
+        if max_pending < 1:
+            raise ValueError("max_pending must be >= 1")
         self.challenge_ttl_us = int(challenge_ttl_s * 1_000_000)
+        self.max_pending = max_pending
         self._lock = threading.RLock()
         self._active_paths: Dict[bytes, Tuple[str, int]] = {}
-        self._pending: Dict[Tuple[bytes, Tuple[str, int]], MigrationState] = {}
+        self._pending: OrderedDict[Tuple[bytes, Tuple[str, int]], MigrationState] = OrderedDict()
+
+    def _prune_expired_pending_locked(self, now_us: int) -> None:
+        cutoff = now_us - self.challenge_ttl_us
+        while self._pending:
+            oldest_key, oldest_state = next(iter(self._pending.items()))
+            if oldest_state.issued_at_us < cutoff:
+                self._pending.popitem(last=False)
+            else:
+                break
 
     def register_session(self, dcid: bytes, peer_addr: Tuple[str, int]) -> None:
         with self._lock:
@@ -287,6 +299,11 @@ class ConnectionMigrationGuard:
     def get_active_addr(self, dcid: bytes) -> Optional[Tuple[str, int]]:
         with self._lock:
             return self._active_paths.get(dcid)
+
+    @property
+    def pending_count(self) -> int:
+        with self._lock:
+            return len(self._pending)
 
     def evaluate_short_packet(
         self,
@@ -305,6 +322,7 @@ class ConnectionMigrationGuard:
             if known_addr == peer_addr:
                 return "SAME_PATH", None
 
+            self._prune_expired_pending_locked(ts_us)
             key = (dcid, peer_addr)
             state = self._pending.get(key)
             if state is not None and (ts_us - state.issued_at_us) <= self.challenge_ttl_us:
@@ -326,6 +344,12 @@ class ConnectionMigrationGuard:
                     bytes_sent_on_path=state.bytes_sent_on_path,
                 )
                 return "AWAITING_PATH_RESPONSE", None
+
+            if state is not None:
+                self._pending.pop(key, None)
+            if len(self._pending) >= self.max_pending:
+                # Fail closed on spoofed candidate-path sprays instead of evicting live challenges
+                return "MIGRATION_PENDING_FULL", None
 
             # Issue fresh 64-bit CSPRNG PATH_CHALLENGE on new candidate path
             challenge = os.urandom(8)

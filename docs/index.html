@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Stateless Address Validation, Key-Updating Retry Rotation, Amplification-Aware Rate Limiting, and Path-Challenge Defense for QUIC</title>
+  <meta name="description" content="By replacing TCP&#x27;s three-way handshake with UDP datagrams carrying TLS 1.3 cryptographic frames, QUIC (RFC 9000) exposes servers to asymmetric reflection amplification on unvalidated Initial packets, volumetric Retry exhaustion under distributed spoofing, replay of TLS 1.3 0-RTT early data, and off-">
+  <meta name="citation_title" content="Stateless Address Validation, Key-Updating Retry Rotation, Amplification-Aware Rate Limiting, and Path-Challenge Defense for QUIC">
+  <meta name="citation_author" content="Tondro, Raman">
+  <meta name="citation_publication_date" content="2026/12/30">
+  <meta name="citation_pdf_url" content="https://raw.githubusercontent.com/RMNO21/quic-retry-amplification-shield/main/paper/paper.pdf">
+  <meta name="citation_keywords" content="QUIC Security; RFC 9000; RFC 9001; Header Protection; Retry Token Rotation; Amplification Defense; Rate Limiting; 0-RTT Anti-Replay; Connection Migration">
+  <style>
+    body { font-family: Georgia, "Times New Roman", serif; max-width: 780px; margin: 2.5rem auto; padding: 0 1.25rem; line-height: 1.62; color: #1f2328; background: #fff; }
+    h1 { font-size: 1.6rem; line-height: 1.3; margin-bottom: 0.4rem; }
+    .meta { color: #57606a; font-size: 0.95rem; margin-bottom: 1.5rem; }
+    .links a { display: inline-block; margin-right: 0.75rem; margin-bottom: 0.5rem; padding: 0.35rem 0.75rem; border: 1px solid #d0d7de; border-radius: 4px; color: #0969da; text-decoration: none; font-family: sans-serif; font-size: 0.88rem; }
+    .links a:hover { background: #f6f8fa; }
+    h2 { font-size: 1.15rem; margin-top: 1.8rem; border-bottom: 1px solid #eaeef2; padding-bottom: 0.25rem; }
+    pre { background: #f6f8fa; border: 1px solid #d0d7de; border-radius: 4px; padding: 0.85rem; overflow-x: auto; font-size: 0.84rem; }
+    footer { margin-top: 2.5rem; font-size: 0.85rem; color: #57606a; border-top: 1px solid #eaeef2; padding-top: 0.75rem; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Stateless Address Validation, Key-Updating Retry Rotation, Amplification-Aware Rate Limiting, and Path-Challenge Defense for QUIC</h1>
+    <p class="meta">Raman Tondro &middot; Version 1.0.0 &middot; 2026-12-30 &middot; Apache-2.0 License</p>
+    <div class="links">
+      <a href="https://raw.githubusercontent.com/RMNO21/quic-retry-amplification-shield/main/paper/paper.pdf">PDF Preprint</a>
+      <a href="https://github.com/RMNO21/quic-retry-amplification-shield">Source Code &amp; Benchmarks</a>
+      <a href="https://github.com/RMNO21/quic-retry-amplification-shield/releases/tag/v1.0.0">Release v1.0.0</a>
+    </div>
+  </header>
+  <section>
+    <h2>Abstract</h2>
+    <p>By replacing TCP&#x27;s three-way handshake with UDP datagrams carrying TLS 1.3 cryptographic frames, QUIC (RFC 9000) exposes servers to asymmetric reflection amplification on unvalidated Initial packets, volumetric Retry exhaustion under distributed spoofing, replay of TLS 1.3 0-RTT early data, and off-path 1-RTT connection-migration spoofing. Although RFC 9000 Section 8.1 caps unvalidated outbound responses at three times the inbound byte count, padding Initial packets to the mandatory 1,200-byte floor still permits a full 3.00x reflection factor whenever servers answer directly with certificate flights. We present QUIC-Retry-Amplification-Shield, a dual Red/Blue transport security engine implementing an RFC 9000 wire codec, full RFC 9001 packet and header protection (AEAD_AES_128_GCM, AEAD_AES_256_GCM, and AEAD_CHACHA20_POLY1305, verified byte-for-byte against RFC 9001 Appendix A.1-A.5), AES-128-GCM Retry Integrity Tags, key-updating stateless Retry tokens with bounded grace rings and zeroized eviction, amplification-aware prefix rate limiting, a fail-closed BLAKE2b 0-RTT strike register, and PATH_CHALLENGE/PATH_RESPONSE migration authentication with bounded pending state. Across executed Stage 1-4b evaluations archived in raw JSON telemetry, stateless Retry reduced 400-packet spoofed Initial flood amplification from 5.760x (72.00x undersized) and 2.880x (3x-only) down to 0.091x, while checking RFC 9001 AEAD before Retry eliminated forged-AEAD reflection (0.0931x to 0.0000x). Stage 3 evaluations on Linux 6.18.65 (Xeon Platinum 8581C, 4 vCPU, Python 3.12.16, cryptography 50.0.2) show that amplification-aware /24 rate limiting caps a 4,000-packet distributed valid-key flood at 9,180 B egress (0.00191x, 98.00% dropped, 40/40 benign handshakes preserved) versus 462,076 B (0.09627x) unthrottled, and cuts forged-AEAD Retry egress by 96.4% (112,460 B to 4,023 B). Stage 4a 20-trial dispersion sweeps (10,000 bootstrap resamples) confirm AES-NI parity between aes128_gcm and aes256_gcm (p_Holm=0.3507), significant csprng rotation speedup (4.20 μs vs. 7.32 μs, p_Holm=4.75e-07), and invariant preservation across 1-16 threads. Stage 4b extends the evaluation with native C11/OpenSSL 3 comparisons (7.7x-54.0x faster than 4-thread RLock CPython), executable head-to-head baselines over real ECDSA P-256 X.509 flights (1,141 B vs. 422,000 B for rfc9000_3x_only and 91,968 B for turboretry_stateless, 0.0 μs client PoW), high-power n=200/arm Wilson-CI loss sweeps eliminating all false PTO blocks at 25% loss (200/200 vs. 143/200, p_Holm=7.82x10^-19), an 8-invariant audit passing 304/304 trials, and a combined stress matrix clamping 970,000 B to 1,141 B (0.00118x).</p>
+    <p><strong>Keywords:</strong> QUIC Security, RFC 9000, RFC 9001, Header Protection, Retry Token Rotation, Amplification Defense, Rate Limiting, 0-RTT Anti-Replay, Connection Migration</p>
+  </section>
+  <section>
+    <h2>BibTeX Citation</h2>
+    <pre>@misc{tondro2026quic,
+  author = {Tondro, Raman},
+  title = {Stateless Address Validation, Key-Updating Retry Rotation, Amplification-Aware Rate Limiting, and Path-Challenge Defense for QUIC},
+  year = {2026},
+  note = {Preprint, version 1.0.0},
+  url = {https://github.com/RMNO21/quic-retry-amplification-shield}
+}</pre>
+  </section>
+  <footer>
+    <p>Contact: <a href="mailto:tondroraman83@gmail.com">tondroraman83@gmail.com</a> &middot; <a href="https://github.com/RMNO21">github.com/RMNO21</a></p>
+  </footer>
+</body>
+</html>

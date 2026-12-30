@@ -6,8 +6,8 @@ authors:
     given-names: Raman
     alias: RMNO21
     email: tondroraman83@gmail.com
-version: 0.1.0
-date-released: 2026-12-17
+version: 1.0.0
+date-released: 2026-12-30
 license: Apache-2.0
 repository-code: "https://github.com/RMNO21/quic-retry-amplification-shield"
 url: "https://github.com/RMNO21/quic-retry-amplification-shield"

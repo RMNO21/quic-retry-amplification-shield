@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "quic-retry-amplification-shield"
-version = "0.1.0"
+version = "1.0.0"
 authors = [
   { name="RMNO21", email="tondroraman83@gmail.com" },
 ]

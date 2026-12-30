@@ -180,10 +180,15 @@ class NewTokenEngine:
                 self.stats["rejected_auth"] += 1
             return False, "NEW_TOKEN_AUTH_FAILED"
 
+        if len(pt) < 13:
+            return False, "NEW_TOKEN_MALFORMED"
         dec_ep, issued_at_us, ip_len = struct.unpack("!IQB", pt[:13])
         if dec_ep != ep or 13 + ip_len != len(pt):
             return False, "NEW_TOKEN_MALFORMED"
-        tok_ip = pt[13:].decode("utf-8", errors="strict")
+        try:
+            tok_ip = pt[13:].decode("utf-8", errors="strict")
+        except UnicodeDecodeError:
+            return False, "NEW_TOKEN_MALFORMED"
         if tok_ip != client_ip:
             with self._lock:
                 self.stats["rejected_ip_mismatch"] += 1

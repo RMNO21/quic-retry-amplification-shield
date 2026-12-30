@@ -24,12 +24,13 @@ fun aead_enc(bitstring, key, nonce, bitstring): bitstring.
 reduc forall m: bitstring, k: key, n: nonce, ad: bitstring;
     aead_dec(aead_enc(m, k, n, ad), k, n, ad) = m.
 
+fun init_key_of(cid): key.
 fun hkdf_next(key, epoch): key.
 fun retry_tag(cid, bitstring): tag.
 fun ku_next(key): key.
 fun hash_ticket(bitstring): bitstring.
 
-(* Private server epoch keys and channels for internal atomic tables *)
+(* Private server epoch keys *)
 free K1_csprng: key [private].
 free K2_csprng: key [private].
 free K1_ratchet: key [private].
@@ -37,13 +38,14 @@ free S_KU0: key [private].
 free secret_payload: bitstring [private].
 
 const AAD_TOKEN: bitstring.
+const AAD_INIT: bitstring.
 const E1: epoch.
 const E2: epoch.
 
 (* Security events *)
 event ClientSendInitial2(ipaddr, port, cid, pnum, bitstring).
 event ServerAcceptInitial2(ipaddr, port, cid, pnum, bitstring).
-event ServerBurnToken(bitstring).
+event ServerBurnToken(ipaddr, port, cid, pnum, bitstring).
 event ClientSend0RTT(bitstring).
 event ServerAccept0RTT(bitstring).
 event ClientAnswerChallenge(cid, ipaddr, port, nonce).
@@ -73,23 +75,24 @@ query dcid: cid, ip: ipaddr, p: port, chal: nonce;
     inj-event(ServerMigrate(dcid, ip, p, chal))
     ==> inj-event(ClientAnswerChallenge(dcid, ip, p, chal)).
 
-(* 7. Pre-AEAD token-burn resistance: ServerBurnToken implies authentic ClientSendInitial2 *)
-query tok: bitstring, ip: ipaddr, p: port, rscid: cid, pn: pnum;
-    event(ServerBurnToken(tok))
+(* 7. Pre-AEAD token-burn resistance: ServerBurnToken only fires after Gate 3 AEAD check *)
+query ip: ipaddr, p: port, rscid: cid, pn: pnum, tok: bitstring;
+    event(ServerBurnToken(ip, p, rscid, pn, tok))
     ==> event(ClientSendInitial2(ip, p, rscid, pn, tok)).
 
 (* Client process: completes Retry + tuple-bound Initial #2 + 0-RTT + path migration *)
-let Client(ip: ipaddr, p: port, odcid: cid, cscid: cid, pn: pnum,
-           init_key: key, zero_rtt_tok: bitstring) =
+let Client(ip: ipaddr, p: port, odcid: cid, cscid: cid, pn: pnum, zero_rtt_tok: bitstring) =
     new n1: nonce;
-    let init1 = aead_enc((odcid, cscid), init_key, n1, AAD_TOKEN) in
-    out(c, (ip, p, init1));
-    in(c, (rscid: cid, tok: bitstring, rtag: tag));
+    let ik1 = init_key_of(odcid) in
+    let init1 = aead_enc((odcid, cscid), ik1, n1, AAD_INIT) in
+    out(c, (ip, p, n1, init1));
+    in(c, (rscid: cid, tok: bitstring, tn: nonce, rtag: tag));
     if rtag = retry_tag(odcid, tok) then
     new n2: nonce;
+    let ik2 = init_key_of(rscid) in
     event ClientSendInitial2(ip, p, rscid, pn, tok);
-    let init2 = aead_enc((rscid, cscid, pn, tok), init_key, n2, AAD_TOKEN) in
-    out(c, (ip, p, rscid, pn, tok, init2));
+    let init2 = aead_enc((rscid, cscid, pn, tok), ik2, n2, AAD_INIT) in
+    out(c, (ip, p, rscid, pn, tok, tn, n2, init2));
     event ClientSend0RTT(zero_rtt_tok);
     out(c, (ip, p, zero_rtt_tok));
     in(c, (=rscid, chal: nonce));
@@ -97,21 +100,22 @@ let Client(ip: ipaddr, p: port, odcid: cid, cscid: cid, pn: pnum,
     out(c, (ip, p, rscid, chal)).
 
 (* Server process: Gate 2 read-only token check, Gate 3 AEAD check, Gate 4 post-AEAD commit *)
-let Server(init_key: key, tok_key: key, ep: epoch,
+let Server(tok_key: key, ep: epoch,
            ip: ipaddr, p: port, odcid: cid, rscid: cid, expected_0rtt: bitstring) =
-    in(c, (=ip, =p, init1: bitstring));
-    let (=odcid, cscid: cid) = aead_dec(init1, init_key, (new dummy_n: nonce), AAD_TOKEN) in
+    in(c, (=ip, =p, n1: nonce, init1: bitstring));
+    let ik1 = init_key_of(odcid) in
+    let (=odcid, cscid: cid) = aead_dec(init1, ik1, n1, AAD_INIT) in
     new tn: nonce;
     let tok = aead_enc((ep, ip, odcid, rscid), tok_key, tn, AAD_TOKEN) in
-    out(c, (rscid, tok, retry_tag(odcid, tok)));
-    in(c, (=ip, =p, =rscid, pn: pnum, tok_in: bitstring, init2: bitstring));
-    (* Gate 2: read-only verification (no burn prior to AEAD) *)
-    let (=ep, =ip, =odcid, =rscid) = aead_dec(tok_in, tok_key, tn, AAD_TOKEN) in
+    out(c, (rscid, tok, tn, retry_tag(odcid, tok)));
+    in(c, (=ip, =p, =rscid, pn: pnum, tok_in: bitstring, tn_in: nonce, n2: nonce, init2: bitstring));
+    (* Gate 2: read-only verification (no replay commit prior to AEAD) *)
+    let (=ep, =ip, =odcid, =rscid) = aead_dec(tok_in, tok_key, tn_in, AAD_TOKEN) in
     (* Gate 3: AEAD verification before replay commit *)
-    new n2_check: nonce;
-    let (=rscid, =cscid, =pn, =tok_in) = aead_dec(init2, init_key, n2_check, AAD_TOKEN) in
+    let ik2 = init_key_of(rscid) in
+    let (=rscid, =cscid, =pn, =tok_in) = aead_dec(init2, ik2, n2, AAD_INIT) in
     (* Gate 4: post-AEAD atomic commit *)
-    event ServerBurnToken(tok_in);
+    event ServerBurnToken(ip, p, rscid, pn, tok_in);
     event ServerAcceptInitial2(ip, p, rscid, pn, tok_in);
     (* Gate 5: 0-RTT strike register (single accept) *)
     in(c, (=ip, =p, z_in: bitstring));
@@ -124,7 +128,6 @@ let Server(init_key: key, tok_key: key, ep: epoch,
     event ServerMigrate(rscid, ip, p, chal).
 
 process
-    new init_key: key;
     new ip_c: ipaddr;
     new p_c: port;
     new odcid_c: cid;
@@ -140,6 +143,6 @@ process
     new ku_n: nonce;
     out(c, aead_enc(secret_payload, ku_next(S_KU0), ku_n, AAD_TOKEN));
     (
-        Client(ip_c, p_c, odcid_c, cscid_c, pn_c, init_key, z_tok) |
-        Server(init_key, K2_csprng, E2, ip_c, p_c, odcid_c, rscid_c, z_tok)
+        Client(ip_c, p_c, odcid_c, cscid_c, pn_c, z_tok) |
+        Server(K2_csprng, E2, ip_c, p_c, odcid_c, rscid_c, z_tok)
     )
